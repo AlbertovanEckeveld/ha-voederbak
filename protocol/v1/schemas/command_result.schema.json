@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "voederbak v1 command_result",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]{8,36}$"
+    },
+    "status": {
+      "enum": [
+        "accepted",
+        "rejected"
+      ]
+    },
+    "reason": {
+      "enum": [
+        null,
+        "invalid",
+        "no_time",
+        "expired",
+        "emergency_stop",
+        "fault",
+        "busy"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "status",
+    "reason"
+  ],
+  "if": {
+    "properties": {
+      "status": {
+        "const": "accepted"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "reason": {
+        "type": "null"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "reason": {
+        "type": "string"
+      }
+    }
+  }
+}

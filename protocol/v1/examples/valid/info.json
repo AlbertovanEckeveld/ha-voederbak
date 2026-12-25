@@ -1,0 +1,18 @@
+{
+  "protocol": 1,
+  "id": "a0b1c2d3e4f5",
+  "model": "Voederbak ESP32-C3",
+  "hw_version": "1.0",
+  "fw_version": "2.0.0",
+  "timezone": "Europe/Amsterdam",
+  "flaps": [
+    {
+      "id": 1,
+      "closed_sensor": false
+    },
+    {
+      "id": 2,
+      "closed_sensor": false
+    }
+  ]
+}

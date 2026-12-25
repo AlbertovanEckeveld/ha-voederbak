@@ -1,0 +1,26 @@
+{
+  "ts": null,
+  "time_synced": false,
+  "emergency_stop": "released",
+  "flaps": [
+    {
+      "id": 1,
+      "state": "open",
+      "position_source": "confirmed",
+      "fault": null
+    },
+    {
+      "id": 2,
+      "state": "open",
+      "position_source": "confirmed",
+      "fault": null
+    }
+  ],
+  "next_feeding": null,
+  "last_feeding": null,
+  "log_id": "a1b2c3d4",
+  "oldest_seq": 1,
+  "last_seq": 42,
+  "uptime_s": 86400,
+  "rssi": -61
+}

@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+.venv/
+secrets.*
+*.key
+*.pem
+.simulator.json
+.simulator.tmp
+.ruff_cache/

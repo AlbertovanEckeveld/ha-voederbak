@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "voederbak v1 state",
+  "type": "object",
+  "properties": {
+    "ts": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "time_synced": {
+      "type": "boolean"
+    },
+    "emergency_stop": {
+      "enum": [
+        "released",
+        "pressed",
+        "latched"
+      ]
+    },
+    "flaps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "state": {
+            "enum": [
+              "opening",
+              "open",
+              "closing",
+              "closed",
+              "stopped",
+              "unknown"
+            ]
+          },
+          "position_source": {
+            "enum": [
+              "confirmed",
+              "assumed",
+              "none"
+            ]
+          },
+          "fault": {
+            "enum": [
+              null,
+              "open_timeout",
+              "close_timeout",
+              "sensor_conflict"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "position_source",
+          "fault"
+        ]
+      }
+    },
+    "next_feeding": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "last_feeding": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "result": {
+              "enum": [
+                "confirmed",
+                "partial",
+                "failed",
+                "missed"
+              ]
+            }
+          },
+          "required": [
+            "ts",
+            "result"
+          ]
+        }
+      ]
+    },
+    "log_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}$"
+    },
+    "oldest_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "last_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "uptime_s": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rssi": {
+      "type": "integer",
+      "maximum": 0
+    }
+  },
+  "required": [
+    "ts",
+    "time_synced",
+    "emergency_stop",
+    "flaps",
+    "next_feeding",
+    "last_feeding",
+    "log_id",
+    "oldest_seq",
+    "last_seq",
+    "uptime_s",
+    "rssi"
+  ]
+}

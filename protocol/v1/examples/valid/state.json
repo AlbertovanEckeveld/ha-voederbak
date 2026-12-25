@@ -1,0 +1,29 @@
+{
+  "ts": 1798182000,
+  "time_synced": true,
+  "emergency_stop": "released",
+  "flaps": [
+    {
+      "id": 1,
+      "state": "open",
+      "position_source": "confirmed",
+      "fault": null
+    },
+    {
+      "id": 2,
+      "state": "open",
+      "position_source": "confirmed",
+      "fault": null
+    }
+  ],
+  "next_feeding": 1798192800,
+  "last_feeding": {
+    "ts": 1798182000,
+    "result": "confirmed"
+  },
+  "log_id": "a1b2c3d4",
+  "oldest_seq": 1,
+  "last_seq": 42,
+  "uptime_s": 86400,
+  "rssi": -61
+}

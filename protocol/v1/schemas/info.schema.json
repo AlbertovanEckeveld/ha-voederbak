@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "voederbak v1 info",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$"
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "hw_version": {
+      "type": "string"
+    },
+    "fw_version": {
+      "type": "string"
+    },
+    "timezone": {
+      "type": "string"
+    },
+    "flaps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "closed_sensor": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "closed_sensor"
+        ]
+      }
+    }
+  },
+  "required": [
+    "protocol",
+    "id",
+    "model",
+    "hw_version",
+    "fw_version",
+    "timezone",
+    "flaps"
+  ]
+}

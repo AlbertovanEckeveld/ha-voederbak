@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "voederbak v1 command",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]{8,36}$"
+    },
+    "expires": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "action": {
+      "enum": [
+        "open",
+        "close",
+        "stop",
+        "reset_fault",
+        "reboot"
+      ]
+    },
+    "flap": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "enum": [
+        1,
+        2,
+        null
+      ]
+    },
+    "duration_min": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60
+    }
+  },
+  "required": [
+    "id",
+    "expires",
+    "action",
+    "flap"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "reboot"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "flap": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "not": {
+              "const": "open"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "duration_min"
+          ]
+        }
+      }
+    }
+  ]
+}

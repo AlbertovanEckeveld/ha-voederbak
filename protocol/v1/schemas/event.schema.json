@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "voederbak v1 event",
+  "type": "object",
+  "properties": {
+    "log_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "ts": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "type": {
+      "enum": [
+        "opening",
+        "open_confirmed",
+        "open_failed",
+        "closing",
+        "close_confirmed",
+        "close_assumed",
+        "close_failed",
+        "stopped",
+        "feeding_missed",
+        "emergency_stop_pressed",
+        "emergency_stop_released",
+        "fault_reset",
+        "config_applied",
+        "config_rejected",
+        "boot"
+      ]
+    },
+    "source": {
+      "enum": [
+        "schedule",
+        "command",
+        "local",
+        "system"
+      ]
+    },
+    "command_id": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{8,36}$"
+        }
+      ]
+    },
+    "flap": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "enum": [
+        1,
+        2,
+        null
+      ]
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "reason": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    }
+  },
+  "required": [
+    "log_id",
+    "seq",
+    "ts",
+    "type",
+    "source",
+    "command_id",
+    "flap"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "boot"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "enum": [
+              "power_on",
+              "command",
+              "watchdog",
+              "brownout",
+              "update",
+              "other"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "feeding_missed"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "enum": [
+              "no_time",
+              "emergency_stop",
+              "fault",
+              "power_loss"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "enum": [
+              "config_applied",
+              "config_rejected"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "revision"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "enum": [
+              "opening",
+              "open_confirmed",
+              "open_failed",
+              "closing",
+              "close_confirmed",
+              "close_assumed",
+              "close_failed"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "attempt"
+        ],
+        "properties": {
+          "flap": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  ]
+}
