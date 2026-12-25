@@ -2,8 +2,10 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 import logging
 import time
+from typing import Any
 from uuid import uuid4
 
 from homeassistant.components import mqtt
@@ -16,6 +18,8 @@ from .protocol import (
     AVAILABILITY,
     COMMAND,
     COMMAND_RESULT,
+    CONFIG_SET,
+    CONFIG_STATE,
     INFO,
     ONLINE,
     RESULT_TIMEOUT,
@@ -25,9 +29,12 @@ from .protocol import (
     Flap,
     Info,
     ProtocolError,
+    Settings,
     UnsupportedProtocolError,
     build_command,
+    build_config,
     parse_command_result,
+    parse_config,
     parse_info,
     parse_state,
     topic,
@@ -37,6 +44,7 @@ _LOGGER = logging.getLogger(__name__)
 
 INFO_TIMEOUT = 10
 REJECT_REASONS = {"busy", "emergency_stop", "expired", "fault", "invalid", "no_time"}
+CONFIG_REJECT_REASONS = {"invalid", "invalid_schedule", "overlap", "stale_revision"}
 
 type VoederbakConfigEntry = ConfigEntry[Feeder]
 
@@ -51,12 +59,16 @@ class Feeder:
         assert entry.unique_id is not None
         self.id = entry.unique_id
         self.flaps: dict[int, Flap] = {}
+        self.settings: Settings | None = None
         self._hass = hass
         self._entry = entry
         self._online = False
         self._info: asyncio.Future[Info] = hass.loop.create_future()
         self._listeners: set[CALLBACK_TYPE] = set()
         self._pending: dict[str, asyncio.Future[CommandResult]] = {}
+        self._config_lock = asyncio.Lock()
+        # Revision that was sent, and why it was refused or None if accepted.
+        self._sent_config: tuple[int, asyncio.Future[str | None]] | None = None
 
     @property
     def available(self) -> bool:
@@ -70,6 +82,7 @@ class Feeder:
         """
         for name, handler in (
             (COMMAND_RESULT, self._on_command_result),
+            (CONFIG_STATE, self._on_config),
             (STATE, self._on_state),
             (AVAILABILITY, self._on_availability),
             (INFO, self._on_info),
@@ -125,6 +138,56 @@ class Feeder:
                 translation_domain=DOMAIN,
                 translation_key=f"rejected_{answer.reason if known else 'unknown'}",
             )
+
+    async def async_configure(self, **changes: Any) -> None:
+        """Change settings and wait until the feeder uses them."""
+        # The feeder only takes a complete configuration, so changes that are
+        # made at the same time must build on each other.
+        async with self._config_lock:
+            assert self.settings is not None
+            settings = replace(self.settings, **changes)
+            if settings == self.settings:
+                return
+            settings = replace(settings, revision=settings.revision + 1)
+            answer: asyncio.Future[str | None] = self._hass.loop.create_future()
+            self._sent_config = (settings.revision, answer)
+            try:
+                async with asyncio.timeout(RESULT_TIMEOUT):
+                    await mqtt.async_publish(
+                        self._hass,
+                        topic(self.id, CONFIG_SET),
+                        build_config(settings),
+                        qos=1,
+                        retain=True,
+                    )
+                    reason = await answer
+            except TimeoutError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="config_no_answer"
+                ) from err
+            finally:
+                self._sent_config = None
+        if reason is not None:
+            known = reason in CONFIG_REJECT_REASONS
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=f"config_{reason if known else 'unknown'}",
+            )
+
+    @callback
+    def _on_config(self, message: mqtt.ReceiveMessage) -> None:
+        try:
+            self.settings, rejected = parse_config(message.payload)
+        except ProtocolError as err:
+            _LOGGER.warning("Ignoring invalid config of feeder %s: %s", self.id, err)
+            return
+        if self._sent_config and not self._sent_config[1].done():
+            revision, answer = self._sent_config
+            if self.settings.revision == revision:
+                answer.set_result(None)
+            elif rejected and rejected.revision == revision:
+                answer.set_result(rejected.reason)
+        self._notify()
 
     @callback
     def _on_info(self, message: mqtt.ReceiveMessage) -> None:

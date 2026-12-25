@@ -9,7 +9,7 @@ from .const import DOMAIN
 from .feeder import Feeder, VoederbakConfigEntry
 from .protocol import UnsupportedProtocolError
 
-PLATFORMS = [Platform.COVER]
+PLATFORMS = [Platform.COVER, Platform.NUMBER, Platform.SWITCH, Platform.TEXT]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: VoederbakConfigEntry) -> bool:

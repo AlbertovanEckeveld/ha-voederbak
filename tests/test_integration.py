@@ -1,5 +1,6 @@
 """Test the integration in Home Assistant, connected to the simulated feeder."""
 
+import asyncio
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 import json
@@ -32,9 +33,11 @@ DEVICE_ID = "0251a0000001"
 BASE = f"voederbak/{DEVICE_ID}"
 FLAP_1 = "cover.voederbak_0001_flap_1"
 FLAP_2 = "cover.voederbak_0001_flap_2"
-COMMAND_SCHEMA = json.loads(
-    (ROOT / "protocol/v1/schemas/command.schema.json").read_text()
-)
+SCHEDULE = "switch.voederbak_0001_feeding_schedule"
+DURATION = "number.voederbak_0001_feeding_duration"
+TIMES = "text.voederbak_0001_feeding_times"
+# Topics that Home Assistant publishes: schema and retain flag.
+OUTGOING = {"command": ("command", False), "config/set": ("config_set", True)}
 
 
 class Bridge:
@@ -46,6 +49,7 @@ class Bridge:
         """Boot a feeder with closed flaps."""
         self.hass = hass
         self.commands: list[dict[str, Any]] = []
+        self.configs: list[dict[str, Any]] = []
         self.silent = False
         self.retained: dict[str, str] = {}
         self.hardware = Hardware()
@@ -79,12 +83,16 @@ class Bridge:
     async def _to_feeder(
         self, topic: str, payload: str, qos: int, retain: bool, *_: Any, **__: Any
     ) -> None:
-        assert (topic, qos, retain) == (f"{BASE}/command", 1, False)
-        command = json.loads(payload)
-        Draft202012Validator(COMMAND_SCHEMA).validate(command)
-        self.commands.append(command)
+        name = topic.removeprefix(f"{BASE}/")
+        schema, retained = OUTGOING[name]
+        assert (qos, retain) == (1, retained)
+        path = ROOT / f"protocol/v1/schemas/{schema}.schema.json"
+        data = json.loads(path.read_text())
+        message = json.loads(payload)
+        Draft202012Validator(data).validate(message)
+        (self.commands if name == "command" else self.configs).append(message)
         if not self.silent:
-            self.device.handle_message("command", payload.encode(), retained=False)
+            self.device.handle_message(name, payload.encode(), retained=False)
 
     async def run(self, seconds: float) -> None:
         """Let time pass."""
@@ -124,7 +132,7 @@ def bridge(
 async def feeder(hass: HomeAssistant, bridge: Bridge) -> Bridge:
     """Return a connected feeder that was added to Home Assistant."""
     bridge.device.on_connect()
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     [flow] = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
     await hass.async_block_till_done()
@@ -279,7 +287,7 @@ async def test_not_discovered(
 ) -> None:
     """Invalid, removed and unsupported feeders are not offered."""
     async_fire_mqtt_message(hass, f"{BASE}/info", payload)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
@@ -289,7 +297,7 @@ async def test_configured_feeder_is_not_offered_again(
     """A known feeder does not start a second flow."""
     MockConfigEntry(domain=DOMAIN, unique_id=DEVICE_ID).add_to_hass(hass)
     async_fire_mqtt_message(hass, f"{BASE}/info", _info())
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
@@ -330,6 +338,12 @@ def test_translations_are_complete(language: str) -> None:
     )
     for reason in filter(None, schema["properties"]["reason"]["enum"]):
         assert f"rejected_{reason}" in texts["exceptions"]
+    schema = json.loads(
+        (ROOT / "protocol/v1/schemas/config_state.schema.json").read_text()
+    )
+    rejected = schema["properties"]["last_rejected"]["anyOf"][1]
+    for reason in rejected["properties"]["reason"]["enum"]:
+        assert f"config_{reason}" in texts["exceptions"]
 
 
 async def test_other_protocol_after_update(hass: HomeAssistant, feeder: Bridge) -> None:
@@ -346,3 +360,109 @@ async def test_broker_connection_lost(hass: HomeAssistant, feeder: Bridge) -> No
     async_dispatcher_send(hass, "mqtt_connection_state", False)
     await hass.async_block_till_done()
     assert hass.states.get(FLAP_1).state == "unavailable"
+
+
+async def _set(hass: HomeAssistant, entity_id: str, value: Any) -> None:
+    await hass.services.async_call(
+        entity_id.split(".")[0],
+        "set_value",
+        {"entity_id": entity_id, "value": value},
+        blocking=True,
+    )
+
+
+async def test_settings(hass: HomeAssistant, feeder: Bridge) -> None:
+    """Each setting changes without touching the others."""
+    assert hass.states.get(SCHEDULE).state == "on"
+    assert hass.states.get(DURATION).state == "15"
+    assert hass.states.get(TIMES).state.startswith("01:00, 04:00, 07:00")
+
+    await _set(hass, TIMES, " 16:30;7:00,\n12:05  7:00")
+    await _set(hass, DURATION, 20)
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": SCHEDULE}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(TIMES).state == "07:00, 12:05, 16:30"
+    assert hass.states.get(DURATION).state == "20"
+    assert hass.states.get(SCHEDULE).state == "off"
+    assert feeder.device.config == {
+        "revision": 3,
+        "enabled": False,
+        "feed_duration_min": 20,
+        "schedule": ["07:00", "12:05", "16:30"],
+    }
+    # Setting the same value does not wear the flash.
+    await _set(hass, DURATION, 20)
+    assert len(feeder.configs) == 3
+
+
+async def test_simultaneous_settings(hass: HomeAssistant, feeder: Bridge) -> None:
+    """Changes made at the same time do not undo each other."""
+    await asyncio.gather(
+        _set(hass, DURATION, 7),
+        _set(hass, TIMES, "08:00"),
+        hass.services.async_call(
+            "switch", "turn_off", {"entity_id": SCHEDULE}, blocking=True
+        ),
+    )
+    assert feeder.device.config == {
+        "revision": 3,
+        "enabled": False,
+        "feed_duration_min": 7,
+        "schedule": ["08:00"],
+    }
+
+
+async def test_refused_settings(hass: HomeAssistant, feeder: Bridge) -> None:
+    """A refusal is shown, keeps the old value and does not block a retry."""
+    old = hass.states.get(TIMES).state
+    for _ in range(2):
+        with pytest.raises(HomeAssistantError) as error:
+            await _set(hass, TIMES, "10:00, 10:10")
+        assert error.value.translation_key == "config_overlap"
+    assert hass.states.get(TIMES).state == old
+    await _set(hass, TIMES, "10:00, 11:00")
+    await hass.async_block_till_done()
+    assert hass.states.get(TIMES).state == "10:00, 11:00"
+
+
+@pytest.mark.parametrize(
+    ("value", "key"),
+    [
+        ("24:00", "invalid_time"),
+        ("7", "invalid_time"),
+        ("07:00-08:00", "invalid_time"),
+        (" , ", "feeding_count"),
+        (", ".join(f"{hour:02}:00" for hour in range(24)) + " 0:30", "feeding_count"),
+    ],
+)
+async def test_invalid_times(
+    hass: HomeAssistant, feeder: Bridge, value: str, key: str
+) -> None:
+    """Typing errors are caught before anything is sent."""
+    with pytest.raises(HomeAssistantError) as error:
+        await _set(hass, TIMES, value)
+    assert error.value.translation_key == key
+    assert not feeder.configs
+
+
+async def test_settings_without_answer(hass: HomeAssistant, feeder: Bridge) -> None:
+    """Without confirmation the old value stays visible."""
+    feeder.silent = True
+    with (
+        patch("custom_components.voederbak.feeder.RESULT_TIMEOUT", 0),
+        pytest.raises(HomeAssistantError) as error,
+    ):
+        await _set(hass, DURATION, 30)
+    assert error.value.translation_key == "config_no_answer"
+    assert hass.states.get(DURATION).state == "15"
+
+
+async def test_invalid_config_is_ignored(hass: HomeAssistant, feeder: Bridge) -> None:
+    """A broken message does not change the last known settings."""
+    for change in ({"enabled": 1}, {"feed_duration_min": True}, {"schedule": ["x"]}):
+        config = {**feeder.device.config, "last_rejected": None, **change}
+        feeder.publish("config/state", json.dumps(config))
+    await hass.async_block_till_done()
+    assert hass.states.get(DURATION).state == "15"

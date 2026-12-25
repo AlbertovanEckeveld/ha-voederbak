@@ -4,7 +4,7 @@ See protocol/v1/README.md in the repository. Unknown fields are ignored and
 unknown values are read as unknown, so newer firmware keeps working.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 import json
 import re
@@ -16,6 +16,8 @@ TOPIC_PREFIX = "voederbak"
 AVAILABILITY = "availability"
 COMMAND = "command"
 COMMAND_RESULT = "command/result"
+CONFIG_SET = "config/set"
+CONFIG_STATE = "config/state"
 INFO = "info"
 STATE = "state"
 
@@ -26,7 +28,11 @@ ONLINE = "online"
 RESULT_TIMEOUT = 5
 COMMAND_LIFETIME = 15
 
+MAX_DURATION = 60
+MAX_FEEDINGS = 24
+
 _DEVICE_ID = re.compile(r"[0-9a-f]{12}")
+_MOMENT = re.compile(r"([01]?[0-9]|2[0-3]):([0-5][0-9])")
 
 
 class ProtocolError(ValueError):
@@ -102,6 +108,24 @@ class CommandResult:
     reason: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """Complete configuration of a feeder."""
+
+    revision: int
+    enabled: bool
+    feed_duration_min: int
+    schedule: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Rejection:
+    """The last configuration that the feeder refused."""
+
+    revision: int
+    reason: str
+
+
 def topic(device_id: str, name: str) -> str:
     """Return the full topic of a feeder."""
     return f"{TOPIC_PREFIX}/{device_id}/{name}"
@@ -120,7 +144,7 @@ def _load(payload: str | bytes) -> dict[str, Any]:
 def _get[T](data: Any, key: str, kind: type[T]) -> T:
     value = data.get(key) if isinstance(data, dict) else None
     # A bool is an int in Python, but not in JSON.
-    if not isinstance(value, kind) or isinstance(value, bool):
+    if not isinstance(value, kind) or isinstance(value, bool) != (kind is bool):
         raise ProtocolError(f"missing or invalid field {key}")
     return value
 
@@ -180,6 +204,37 @@ def parse_command_result(payload: str | bytes) -> CommandResult:
         accepted=accepted,
         reason=None if accepted else str(data.get("reason")),
     )
+
+
+def parse_moment(text: str) -> str:
+    """Return a local time as HH:MM."""
+    if not (match := _MOMENT.fullmatch(text)):
+        raise ProtocolError(f"invalid time {text}")
+    return f"{int(match[1]):02}:{match[2]}"
+
+
+def parse_config(payload: str | bytes) -> tuple[Settings, Rejection | None]:
+    """Parse the configuration that the feeder uses."""
+    data = _load(payload)
+    rejected = data.get("last_rejected")
+    return (
+        Settings(
+            revision=_get(data, "revision", int),
+            enabled=_get(data, "enabled", bool),
+            feed_duration_min=_get(data, "feed_duration_min", int),
+            schedule=tuple(
+                parse_moment(str(moment)) for moment in _get(data, "schedule", list)
+            ),
+        ),
+        None
+        if rejected is None
+        else Rejection(_get(rejected, "revision", int), str(rejected.get("reason"))),
+    )
+
+
+def build_config(settings: Settings) -> str:
+    """Return the payload with the complete configuration."""
+    return json.dumps(asdict(settings))
 
 
 def build_command(command_id: str, now: float, action: Action, flap: int) -> str:

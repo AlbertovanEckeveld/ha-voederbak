@@ -6,7 +6,7 @@ Eigen integratie voor de automatische hooivoederbak (ESP32-C3), via MQTT.
 |---|---|
 | [Protocol v1](protocol/v1/README.md) | concept |
 | Simulator (`simulator/`) | werkt |
-| Integratie `custom_components/voederbak` | discovery, verbindingsstatus en kleppen werken; instellingen, geschiedenis en knoppen volgen |
+| Integratie `custom_components/voederbak` | discovery, verbindingsstatus, kleppen en instellingen werken; geschiedenis en knoppen volgen |
 
 ## Integratie
 
@@ -16,6 +16,14 @@ Vereist Home Assistant 2026.10 of nieuwer, met de MQTT-integratie ingesteld.
 2. Verbind de voederbak of de simulator met dezelfde broker. Hij verschijnt vanzelf bij **Instellingen > Apparaten & diensten**.
 
 Elke klep is een `cover` met openen, sluiten en stoppen. Het attribuut `position_source` zegt of de stand is gemeten (`confirmed`) of aangenomen (`assumed`), en `fault` welke storing er is. Een klep die halverwege stilstaat, telt als open.
+
+| Instelling | Entiteit | Werking |
+|---|---|---|
+| Voerschema | `switch` | uit stopt het schema en sluit open kleppen; handmatig openen blijft werken |
+| Voerduur | `number` | 1 tot 60 minuten, geldt voor alle voermomenten |
+| Voermomenten | `text` | 1 tot 24 lokale tijden, bijvoorbeeld `07:00, 16:30` |
+
+HA toont steeds wat de voederbak echt gebruikt. Weigert hij een wijziging, dan blijft de oude instelling actief en zie je de reden.
 
 ## Simulator
 

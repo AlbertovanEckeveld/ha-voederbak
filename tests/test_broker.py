@@ -296,6 +296,12 @@ async def test_integration(
     await wait_for(lambda: flap_is("open"), 30)
     assert hass.states.get(FLAP).attributes["position_source"] == "confirmed"
 
+    duration = "number.voederbak_0001_feeding_duration"
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": duration, "value": 10}, blocking=True
+    )
+    await wait_for(lambda: hass.states.get(duration).state == "10", 5)
+
     simulator("offline")
     await wait_for(lambda: flap_is("unavailable"), 13)
     simulator("online")

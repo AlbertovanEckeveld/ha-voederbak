@@ -7,6 +7,7 @@ from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN, MANUFACTURER
 from .feeder import Feeder
+from .protocol import Settings
 
 
 class VoederbakEntity(Entity):
@@ -39,3 +40,23 @@ class VoederbakEntity(Entity):
     async def async_added_to_hass(self) -> None:
         """Follow the feeder."""
         self.async_on_remove(self.feeder.async_add_listener(self.async_write_ha_state))
+
+
+class VoederbakSettingEntity(VoederbakEntity):
+    """An entity for a setting, showing what the feeder really uses."""
+
+    def __init__(self, feeder: Feeder, key: str) -> None:
+        """Name the entity after its setting."""
+        super().__init__(feeder, key)
+        self._attr_translation_key = key
+
+    @property
+    def _settings(self) -> Settings:
+        assert self.feeder.settings is not None
+        return self.feeder.settings
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the feeder is connected and its settings are known."""
+        return super().available and self.feeder.settings is not None

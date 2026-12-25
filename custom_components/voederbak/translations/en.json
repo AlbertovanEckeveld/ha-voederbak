@@ -39,6 +39,21 @@
           }
         }
       }
+    },
+    "number": {
+      "feed_duration": {
+        "name": "Feeding duration"
+      }
+    },
+    "switch": {
+      "schedule_enabled": {
+        "name": "Feeding schedule"
+      }
+    },
+    "text": {
+      "feeding_times": {
+        "name": "Feeding times"
+      }
     }
   },
   "exceptions": {
@@ -74,6 +89,30 @@
     },
     "rejected_unknown": {
       "message": "Refused by the feeder for an unknown reason"
+    },
+    "config_no_answer": {
+      "message": "The feeder did not confirm the change. It may still apply it once it is reachable."
+    },
+    "config_invalid": {
+      "message": "Refused: the feeder did not understand the settings"
+    },
+    "config_invalid_schedule": {
+      "message": "Refused: the feeding times are not unique and in order"
+    },
+    "config_overlap": {
+      "message": "Refused: there must be at least 5 minutes between the end of a feeding and the next one. Choose a shorter duration or other times."
+    },
+    "config_stale_revision": {
+      "message": "Refused: the settings were changed elsewhere at the same time. Try again."
+    },
+    "config_unknown": {
+      "message": "The feeder refused the settings for an unknown reason"
+    },
+    "invalid_time": {
+      "message": "{time} is not a valid time. Use for example 07:00, 16:30."
+    },
+    "feeding_count": {
+      "message": "Enter 1 to {max} feeding times. Turn off the feeding schedule to stop feeding."
     }
   }
 }

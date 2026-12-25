@@ -39,6 +39,21 @@
           }
         }
       }
+    },
+    "number": {
+      "feed_duration": {
+        "name": "Voerduur"
+      }
+    },
+    "switch": {
+      "schedule_enabled": {
+        "name": "Voerschema"
+      }
+    },
+    "text": {
+      "feeding_times": {
+        "name": "Voermomenten"
+      }
     }
   },
   "exceptions": {
@@ -74,6 +89,30 @@
     },
     "rejected_unknown": {
       "message": "Geweigerd door de voederbak om een onbekende reden"
+    },
+    "config_no_answer": {
+      "message": "De voederbak bevestigde de wijziging niet. Mogelijk neemt hij die alsnog over zodra hij bereikbaar is."
+    },
+    "config_invalid": {
+      "message": "Geweigerd: de voederbak begreep de instellingen niet"
+    },
+    "config_invalid_schedule": {
+      "message": "Geweigerd: de voermomenten zijn niet uniek en oplopend"
+    },
+    "config_overlap": {
+      "message": "Geweigerd: tussen het einde van een voerbeurt en de volgende moet minstens 5 minuten zitten. Kies een kortere voerduur of andere tijden."
+    },
+    "config_stale_revision": {
+      "message": "Geweigerd: de instellingen zijn tegelijk ergens anders gewijzigd. Probeer het opnieuw."
+    },
+    "config_unknown": {
+      "message": "De voederbak weigerde de instellingen om een onbekende reden"
+    },
+    "invalid_time": {
+      "message": "{time} is geen geldige tijd. Gebruik bijvoorbeeld 07:00, 16:30."
+    },
+    "feeding_count": {
+      "message": "Vul 1 tot {max} voermomenten in. Zet het voerschema uit om te stoppen met voeren."
     }
   }
 }
