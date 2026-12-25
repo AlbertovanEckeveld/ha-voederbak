@@ -1,5 +1,5 @@
 /*
- * AlbertoVE Automatische Voederbak V1.0
+ * AlbertoVE Automatische Voederbak V2.0
  * Date: 20-07-2026
  * 
  * PCB ontwikkeld door Chris Jansen
@@ -16,9 +16,13 @@
  * Iedere klep heeft ook een open sensor, die meet of de klep al op zijn bovenste punt is beland.
  * De dicht sensor ontbreekt in het eindresultaat, maar is wel meegenomen in het PCB design.
  * 
+ * Vanaf V2.0 werkt de voederbak samen met Home Assistant, volgens protocol/v1 in deze repo.
+ * Het schema en de voerduur komen uit Home Assistant. Zonder verbinding voert de voederbak zelf door.
  */
 
-const bool DEBUG = true;
+#include "voederbak.h"
+
+const bool DEBUG = false;
 
 const int MOTOR1_1 = 3;                                       // GPIO 3 = MOTOR 1 = relay 1 | Dicht laten draaien
 const int MOTOR1_2 = 2;                                       // GPIO 2 = MOTOR 1 = relay 2 | Open laten draaien
@@ -52,98 +56,79 @@ const unsigned long MOTOR2_SLUITTIJD = 27000;                 // 27 seconden | M
 const unsigned long MOTOR1_OPEN_TIMEOUT = 20000;              // 20 seconden | als draai timeout
 const unsigned long MOTOR2_OPEN_TIMEOUT = 30000;              // 30 seconden | als draai timeout
 
-// Wifi instellingen
-unsigned long laatsteTimeSync = 0;
-unsigned long laatsteWifiCheck = 0;
+const int NOODSTOP = 10;                                      // GPIO 10 = noodstop
+const int NOODSTOP_INGEDRUKT = LOW;                           // LOW = maakcontact naar GND. Bij een verbreekcontact (veiliger bij draadbreuk): HIGH
 
-const char* ssid = "";
-const char* password = "";
+// GPIO 21 is ook de seriele TX-pin. Zit daar een relay op, dan mag Serial hem nooit aansturen.
+const bool SERIAL_VRIJ = ARDUINO_USB_CDC_ON_BOOT || (MOTOR1_1 != 21 && MOTOR1_2 != 21 && MOTOR2_1 != 21 && MOTOR2_2 != 21);
 
-const unsigned long WIFI_CHECK_INTERVAL = 10000;                     // elke 10 seconden wordt de wifi verbinding gecheckt
-const unsigned long TIME_SYNC_INTERVAL = 6UL * 60UL * 60UL * 1000UL; // om de 6 uur wordt de tijd gesyncroniseerd
+const unsigned long OMKEER_PAUZE = 500;                       // zo lang staat de motor stil voordat hij de andere kant op draait
 
-enum KlepStatus {                                                    // alle statusen die de motoren kunnen hebben
-  GESLOTEN,
-  OPENEN,
-  OPEN,
-  SLUITEN,
-  FOUT
+const unsigned long SLUITTIJD[] = {MOTOR1_SLUITTIJD, MOTOR2_SLUITTIJD};
+const unsigned long OPEN_TIMEOUT[] = {MOTOR1_OPEN_TIMEOUT, MOTOR2_OPEN_TIMEOUT};
+
+MotorStatus motors[2];                                        // motor 1 en motor 2
+
+Instellingen instellingen = {                                 // schema tot Home Assistant een ander schema stuurt
+  0, true, 15, 8,
+  {1 * 60, 4 * 60, 7 * 60, 10 * 60, 13 * 60, 16 * 60, 19 * 60, 22 * 60}
 };
 
-KlepStatus status = GESLOTEN;                                       // standaard is de status van de klep dicht
+Toestand toestand;                                            // wat een herstart moet overleven
+bool ingedrukt = false;                                       // is de noodstop nu ingedrukt
+bool verbonden = false;                                       // is er verbinding met de MQTT broker
+unsigned long herstartOp = 0;                                 // wanneer de voederbak herstart na een opdracht, 0 = niet
 
-struct VoerMoment {                                                 // structuur van het schema hieronder
-  int startHour;
-  int startMinute;
-};
+// Geschiedenis, zie gebeurtenissen.ino
+const int MAX_GEBEURTENISSEN = 64;                            // zoveel onbevestigde gebeurtenissen blijven bewaard
+Gebeurtenis gebeurtenissen[MAX_GEBEURTENISSEN];
+char gebeurtenisOpdracht[MAX_GEBEURTENISSEN][ID_LENGTE];      // alleen in het geheugen, niet na stroomuitval
+uint32_t laatsteSeq = 0;
+uint32_t bevestigdSeq = 0;                                    // tot hier heeft Home Assistant alles verwerkt
+char logboekId[9] = "";
+bool herhaalNaBevestiging = false;                            // eerste bevestiging na het verbinden
+unsigned long laatsteHerhaling = 0;
 
-VoerMoment schema[] = {                                             // Schema wanneer de kleppen open moeten zijn.
-  {7, 0},                                                           // Open: 06:00 Dicht: 06:20
-  {10, 0},                                                          // Open: 09:00 Dicht: 09:20
-  {13, 0},                                                          // Open: 12:00 Dicht: 12:20
-  {16, 0},                                                          // Open: 15:00 Dicht: 15:20
-  {19, 0},                                                          // Open: 18:00 Dicht: 18:20
-  {22, 0},                                                          // Open: 21:00 Dicht: 21:20
-  {1, 0},                                                           // Open: 00:00 Dicht: 00:20
-  {4, 0}                                                            // Open: 03:00 Dicht: 03:20
-};
+void setup() {                                                // stukje opstart code
+  setupMotors();                                              // eerst alle relays uit, voor al het andere
 
-const int VOER_DUUR_MINUTEN = 15;                                   // hoelang de klep open is
-
-void setup() {                                                      // stukje opstart code
-  Serial.begin(9600);
-  delay(200);
+  if (SERIAL_VRIJ) {
+    Serial.begin(115200);
+    delay(200);
+  }
   Serial.println("AlbertoVE Automatische voederbak gestart");
 
-  setupMotors();                                                    // zet alle motor GPIO's op output
-  setupSensors();                                                   // zet alle sensor GPIO's op input
+  setupSensors();                                             // zet alle sensor GPIO's op input
+  laadOpslag();                                               // haal instellingen, stand en geschiedenis op
+  controleerNoodstop();
+  startNetwerk();                                             // WiFi, tijd en MQTT, op de achtergrond
+  enableLoopWDT();                                            // herstart de voederbak als de loop vastloopt
 
-  if (connectWifi()) {                                              // zet WiFi verbinding op
-    setupTime();                                                    // syncroniseer de TRC clock met een NTP server
-    printCurrentTime();                                             // print de huidige tijd in serial
-  }
-
-  allRelaysOff();                                                   // zet alle relay outputs op LOW
-
-  if (moetOpenZijn()) {                                             // check of de huidige tijd tussen het schema van openen is
-    
-    if (status == GESLOTEN) {                                       // als de status is GESLOTEN
-      startOpenen();                                                // start met alle motoren open laten draaien
-    }
-    
-  } else {                                                          // als de status niet GESLOTEN is
-      startSluiten();                                               // start met alle motoren dicht laten draaien
-  }
-    
   Serial.println("Start-up voltooid.");
-};
+}
 
-void loop() {                                                       // loop van de programma
+void loop() {                                                 // loop van de programma
 
-  if (checkWifi()) {                                                // controleer of de WiFi verbinding er nog is
-    updateTime();                                                   // syncroniseer de TRC clock met een NTP server
-  };
-
-  if (!DEBUG) {                                                     // als de DEBUG optie uit staat
-  
-    voederbakLogica();                                              // voer dan de voederbak logica uit
-    
-    delay(100);                                                     // halt de CPU voor 100 miliseconden.
-    
-  } else {                                              // als de DEBUG functie wel aanstaat
-    
-    printCurrentTime();                                 // print de huidige tijd
-    int klepMotor1 = digitalRead(SENSOR_MOTOR1_OPEN);   // haal de sensor waarde op open_sensor van motor 1
-    int klepMotor2 = digitalRead(SENSOR_MOTOR2_OPEN);   // haal de sensor waarde op open_sensor van motor 2
-    Serial.print("s1-2: ");
-    Serial.println(klepMotor1);                         // print de waarde van open_sensor van motor 1 in serial
-    Serial.print("s2-2: ");                           
-    Serial.println(klepMotor2);                         // print de waarde van open_sensor van motor 2 in serial
-    if (klepMotor1 == LOW && klepMotor2 == LOW) {Serial.println("Beide kleppen staan open");}
-
-    voederbakLogica();                                  // voer dan de voederbak logica uit
-    
-    delay(2000);                                        // halt de CPU voor 2 seconden.
+  if (herstartOp) {                                           // er is een herstart gevraagd, de motoren staan stil
+    if ((long)(millis() - herstartOp) >= 0) {
+      ESP.restart();
+    }
+    delay(100);
+    return;
   }
 
+  verwerkNetwerk();                                           // berichten uit Home Assistant
+
+  voederbakLogica();                                          // voer de voederbak logica uit
+
+  bewaarToestand();
+  stuurStatusAlsNodig();
+  herhaalAlsNodig();
+
+  if (DEBUG) {
+    printCurrentTime();
+    Serial.printf("open sensors: %d %d\n", motorOpen(0), motorOpen(1));
+  }
+
+  delay(100);                                                 // halt de CPU voor 100 miliseconden.
 }

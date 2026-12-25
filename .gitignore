@@ -7,3 +7,4 @@ secrets.*
 .simulator.json
 .simulator.tmp
 .ruff_cache/
+!firmware/test/shim/secrets.h

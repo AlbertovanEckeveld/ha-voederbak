@@ -4,6 +4,8 @@ void setupSensors() {                                               // functie d
     pinMode(sensors[i], INPUT);                                     
   };
 
+  pinMode(NOODSTOP, INPUT_PULLUP);
+
   Serial.println("sensors ingesteld.");
 };
 
@@ -23,6 +25,16 @@ bool motor2Open() {                                                 // functie d
   return digitalRead(SENSOR_MOTOR2_OPEN) == LOW;
 };
 
-bool beideOpen() {                                                  // functie die true of false returned als beide sensor dedecteerd dat de kleppen van motor 1 en 2 open zijn 
-  return motor1Open() && motor2Open();
+bool motorOpen(int i) {                                             // zelfde, met het nummer van de motor (0 of 1)
+  return i == 0 ? motor1Open() : motor2Open();
+};
+
+bool noodstopIngedrukt() {                                          // drie keer meten, zodat een stoorpuls van een relay niet telt
+  for (int i = 0; i < 3; i++) {
+    if (digitalRead(NOODSTOP) != NOODSTOP_INGEDRUKT) {
+      return false;
+    };
+    delay(2);
+  };
+  return true;
 };

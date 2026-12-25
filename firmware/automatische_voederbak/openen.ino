@@ -1,163 +1,58 @@
 
-void startMotor1Open() {
-
-  if (motor1.defect) {
-    return;
+void startMotorOpen(int i) {                                              // zet het relay aan waarmee de motor open draait
+  if (i == 0) {
+    aanzettenMotor1OpenDraaien();
+  } else {
+    aanzettenMotor2OpenDraaien();
   };
-
-  motor1.actief = true;
-  motor1.startTijd = millis();
-
-  aanzettenMotor1OpenDraaien();
-
-  Serial.println("Motor 1 openen");
 };
 
-void startMotor2Open() {
+void startOpenen(int i, Bron bron, const char* opdracht) {                // functie die een klep laat openen
 
-  if (motor2.defect) {
-    return;
+  if (magStarten(i, OPENEN, OPEN, bron, opdracht)) {
+    Serial.printf("Motor %d openen\n", i + 1);
+    beginPoging(i, OPENEN, 1, motors[i].actief ? OMKEER_PAUZE : 0);
   };
-
-  motor2.actief = true;
-  motor2.startTijd = millis();
-
-  aanzettenMotor2OpenDraaien();
-
-  Serial.println("Motor 2 openen");
 };
 
-void startOpenen() {
+void verwerkOpenen(int i) {                                               // functie die het openen bewaakt
 
-  Serial.println("Open opdracht");
+  MotorStatus& motor = motors[i];
 
-  motor1.openBevestigd = false;
-  motor2.openBevestigd = false;
-
-  startMotor1Open();
-  startMotor2Open();
-
-  status = OPENEN;
-};
-
-void verwerkMotor1Openen() {
-
-  if (!motor1.actief) {
+  if (!motor.actief || motor.status != OPENEN || !motorDraait(i)) {
     return;
   };
 
-  if (motor1Open()) {
+  if (motorOpen(i)) {                                                     // de sensor ziet dat de klep open is
 
-    uitzettenMotor1OpenDraaien();
+    stopMotor(i);
 
-    motor1.actief = false;
-    motor1.openBevestigd = true;
-    motor1.openPogingen = 0;
+    motor.status = OPEN;
+    motor.zekerheid = BEVESTIGD;
 
-    Serial.println("Motor 1 open bevestigd");
+    Serial.printf("Motor %d open bevestigd\n", i + 1);
+    meld(OPEN_CONFIRMED, motor.bron, i + 1, motor.opdracht, motor.pogingen, GEEN_REDEN, 0);
+    meldKlepResultaat(i, true);
 
     return;
   };
 
-  if (millis() - motor1.startTijd > MOTOR1_OPEN_TIMEOUT) {
+  if (millis() - motor.startTijd >= OPEN_TIMEOUT[i]) {
 
-    uitzettenMotor1OpenDraaien();
+    if (motor.pogingen < MAX_OPEN_POGINGEN) {
 
-    motor1.actief = false;
+      Serial.printf("Motor %d nieuwe openingspoging\n", i + 1);
 
-    motor1.openPogingen++;
+      beginPoging(i, OPENEN, motor.pogingen + 1, 0);
 
-    if (motor1.openPogingen < MAX_OPEN_POGINGEN) {
-
-      Serial.println("Motor 1 nieuwe openingspoging");
-
-      startMotor1Open();
-      
     } else {
 
-      motor1.defect = true;
+      stopMotor(i);
+      motor.defect = true;
 
-      Serial.println("Motor 1 defect");
+      Serial.printf("Motor %d defect\n", i + 1);
+      meld(OPEN_FAILED, motor.bron, i + 1, motor.opdracht, motor.pogingen, GEEN_REDEN, 0);
+      meldKlepResultaat(i, false);
     };
-  };
-};
-
-void verwerkMotor2Openen() {
-
-  if (!motor2.actief) {
-    return;
-  };
-
-  if (motor2Open()) {
-
-    UitzettenMotor2OpenDraaien();
-
-    motor2.actief = false;
-    motor2.openBevestigd = true;
-    motor2.openPogingen = 0;
-
-    Serial.println("Motor 2 open bevestigd");
-
-    return;
-  };
-
-  if (millis() - motor2.startTijd > MOTOR2_OPEN_TIMEOUT) {
-
-    UitzettenMotor2OpenDraaien();
-
-    motor2.actief = false;
-
-    motor2.openPogingen++;
-
-    if (motor2.openPogingen < MAX_OPEN_POGINGEN) {
-
-      Serial.println("Motor 2 nieuwe openingspoging");
-
-      startMotor2Open();
-      
-    } else {
-
-      motor2.defect = true;
-
-      Serial.println("Motor 2 defect");
-    };
-  };
-};
-
-void verwerkOpenen() {
-
-  if (status != OPENEN) {
-    return;
-  };
-
-  verwerkMotor1Openen();
-  verwerkMotor2Openen();
-
-  if (motor1.defect) {
-
-    Serial.println("Openen mislukt: Motor1 defect");
-
-    status = FOUT;
-
-    return;
-  };
-
-  if (motor2.defect) {
-
-    Serial.println("Openen mislukt: Motor2 defect");
-
-    status = FOUT;
-
-    return;
-  };
-
-  if (motor1.openBevestigd &&
-      motor2.openBevestigd) {
-
-    Serial.println("Beide kleppen open");
-
-    status = OPEN;
-    
-    allRelaysOff();
   };
 };

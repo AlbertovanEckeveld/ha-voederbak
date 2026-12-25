@@ -1,5 +1,6 @@
 """Test the feeder behaviour described in the protocol, with a fake clock."""
 
+from collections.abc import Callable, Iterator
 from datetime import datetime
 import json
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 import pytest
 
+from firmware.test.runner import FirmwareRunner
 from simulator.device import Device
 from simulator.hardware import Flash, Hardware
 from simulator.schedule import TIMEZONE, check_schedule, feedings_between
@@ -24,8 +26,9 @@ def local(text: str) -> float:
 class Feeder:
     """A simulated feeder that starts at 09:00 with closed flaps."""
 
-    def __init__(self) -> None:
+    def __init__(self, device_type: Callable[..., Any] = Device) -> None:
         """Boot, connect and apply a simple schedule."""
+        self.device_type = device_type
         self.hardware = Hardware()
         self.flash = Flash()
         self.now = local("2026-12-28 09:00")
@@ -42,7 +45,7 @@ class Feeder:
 
     def boot(self, reason: str = "power_on") -> None:
         """Start the feeder and connect."""
-        self.device = Device(
+        self.device = self.device_type(
             "0251a0000001", self.hardware, self.flash, self._publish, self.now, reason
         )
         self.device.on_connect()
@@ -128,10 +131,17 @@ class Feeder:
         return [flap["state"] for flap in self.state["flaps"]]
 
 
-@pytest.fixture
-def feeder() -> Feeder:
-    """Return a feeder at 09:01."""
-    return Feeder()
+@pytest.fixture(params=["simulator", "firmware"])
+def feeder(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Feeder]:
+    """Return a feeder at 09:01, simulated or running the real firmware."""
+    if request.param == "simulator":
+        yield Feeder()
+        return
+    if request.node.get_closest_marker("closed_sensor"):
+        pytest.skip("the firmware does not use closed sensors")
+    program = request.getfixturevalue("firmware_program")
+    with FirmwareRunner(program, tmp_path) as runner:
+        yield Feeder(runner.boot)
 
 
 def test_connect_order(feeder: Feeder) -> None:
@@ -304,6 +314,7 @@ def test_stop_and_reverse(feeder: Feeder) -> None:
     assert feeder.flap_states()[0] == "stopped"
 
 
+@pytest.mark.closed_sensor
 def test_closed_sensor_confirms_closing(feeder: Feeder) -> None:
     """With a closed sensor, closing is measured instead of assumed."""
     feeder.hardware.flaps[1].closed_sensor = True
@@ -312,6 +323,7 @@ def test_closed_sensor_confirms_closing(feeder: Feeder) -> None:
     assert feeder.events(1)[-1] == "close_confirmed"
 
 
+@pytest.mark.closed_sensor
 def test_sensor_conflict(feeder: Feeder) -> None:
     """Both sensors active at once is a fault."""
     feeder.hardware.flaps[1].closed_sensor = True
@@ -557,9 +569,8 @@ def test_schedule_minimum_gap() -> None:
     assert check_schedule(["10:00", "10:20"], 15) is None
 
 
-def test_first_ack_after_connecting_resends() -> None:
+def test_first_ack_after_connecting_resends(feeder: Feeder) -> None:
     """Events from the time without connection follow a delayed confirmation."""
-    feeder = Feeder()
     feeder.hardware.emergency_stop_pressed = True
     feeder.run(1)
     seen = feeder.device._seq

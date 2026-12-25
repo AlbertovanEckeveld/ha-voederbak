@@ -6,6 +6,7 @@ Eigen integratie voor de automatische hooivoederbak (ESP32-C3), via MQTT.
 |---|---|
 | [Protocol v1](protocol/v1/README.md) | concept |
 | Simulator (`simulator/`) | werkt |
+| Firmware (`firmware/`) | getest op de computer, nog niet op de echte voederbak |
 | Integratie `custom_components/voederbak` | discovery, verbindingsstatus, kleppen, instellingen, geschiedenis, meldingen en knoppen werken |
 
 ## Integratie
@@ -47,6 +48,22 @@ Problemen verschijnen altijd als melding in HA. Kies bij de integratie onder **C
 
 **Herstarten** werkt alleen als de motoren stilstaan. **Storing opheffen** staat standaard uit, omdat de kleppen daarna direct kunnen bewegen. Zet hem pas aan als je weet dat er niemand bij de kleppen staat wanneer je hem gebruikt.
 
+## Firmware
+
+De Arduino-sketch voor de ESP32-C3 staat in `firmware/automatische_voederbak`.
+
+> **Relais op GPIO21.** Dat is ook de seriële TX-pin, dus het relais "motor 2 open" kan bij opstarten en flashen kort aangaan. Software kan dat niet voorkomen. Verplaats het relais naar GPIO0 en zet `MOTOR2_2` in `automatische_voederbak.ino` op 0. Haal tot die tijd altijd de 230V van de motoren voordat je flasht of herstart.
+
+1. Installeer in de Arduino IDE het bordpakket **esp32** van Espressif (getest met 4.0.0) en de bibliotheek **ArduinoJson** (7.4.3).
+2. Kopieer `secrets_voorbeeld.h` naar `secrets.h` en vul wifi, broker en wachtwoord in. Dit bestand komt niet in git.
+3. Haal de 230V van de motoren. Kies het bord **ESP32C3 Dev Module** en upload.
+4. Maak op de broker een account voor de voederbak. De gebruikersnaam is het MAC-adres in kleine letters zonder dubbele punten, bijvoorbeeld `0251a0000001`. Het MAC-adres staat in de uitvoer van het uploaden.
+5. Controleer in Home Assistant, nog steeds zonder 230V, of de voederbak verschijnt en of de juiste relais klikken bij openen, sluiten en stoppen.
+6. Druk op de noodstop. Home Assistant moet hem dan melden. Meldt hij de noodstop juist als die niet is ingedrukt, verander dan `NOODSTOP_INGEDRUKT` in `automatische_voederbak.ino` in `HIGH`.
+7. Sluit pas daarna de 230V aan en blijf bij de eerste voerbeurten kijken.
+
+Na de eerste start gebruikt de voederbak zijn ingebouwde schema tot Home Assistant andere instellingen stuurt.
+
 ## Simulator
 
 Gedraagt zich als een echte voederbak volgens protocol v1, zonder hardware. Je hebt een MQTT-broker nodig.
@@ -66,3 +83,5 @@ Instellingen, storingen en events blijven bewaard in `.simulator.json`, net als 
 uv run pytest                    # alles; start Mosquitto in Docker
 uv run pytest -m "not broker"    # snel, zonder Docker
 ```
+
+De gedragstests draaien ook met de echte firmware, die daarvoor op de computer wordt gecompileerd. `tests/test_firmware.py` vergelijkt de firmware bovendien met de simulator in willekeurige situaties. Daarvoor zijn `g++` en ArduinoJson nodig (in `~/Arduino/libraries`, of zet het pad naar `src` in `ARDUINOJSON`); anders worden deze tests overgeslagen. Wifi, MQTT en de elektronica vallen buiten deze tests.
