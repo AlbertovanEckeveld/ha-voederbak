@@ -255,6 +255,7 @@ async def test_integration(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     mock_hass_config: None,
+    hass_storage: dict,
     broker: int,
     simulator: Callable[[str], None],
 ) -> None:
@@ -302,10 +303,18 @@ async def test_integration(
     )
     await wait_for(lambda: hass.states.get(duration).state == "10", 5)
 
+    def last_event() -> str:
+        return hass.states.get(activity).attributes["event_type"]
+
+    activity = "event.voederbak_0001_activity"
+    await wait_for(lambda: last_event() == "config_applied", 5)
+
     simulator("offline")
     await wait_for(lambda: flap_is("unavailable"), 13)
+    simulator("press")
     simulator("online")
     await wait_for(lambda: flap_is("open"), 10)
+    await wait_for(lambda: last_event() == "emergency_stop_pressed", 5)
 
     assert await hass.config_entries.async_unload(feeder.entry_id)
     assert await hass.config_entries.async_unload(entry.entry_id)

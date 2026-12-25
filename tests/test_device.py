@@ -553,3 +553,26 @@ def test_daylight_saving(day: str, schedule: list[str], expected: list[str]) -> 
 def test_schedule_minimum_gap() -> None:
     """Exactly five minutes between feedings is allowed."""
     assert check_schedule(["10:00", "10:20"], 15) is None
+
+
+def test_first_ack_after_connecting_resends() -> None:
+    """Events from the time without connection follow a delayed confirmation."""
+    feeder = Feeder()
+    feeder.hardware.emergency_stop_pressed = True
+    feeder.run(1)
+    seen = feeder.device._seq
+    feeder.device.on_disconnect()
+    feeder.hardware.emergency_stop_pressed = False
+    feeder.run(1)
+    feeder.device.on_connect()
+    feeder.messages.clear()
+    feeder.acknowledge(seen)
+    events = [data for topic, data, _ in feeder.messages if topic == "event"]
+    assert [event["type"] for event in events] == ["emergency_stop_released"]
+
+    # Later confirmations do not repeat events that are still under way.
+    feeder.hardware.emergency_stop_pressed = True
+    feeder.run(1)
+    feeder.messages.clear()
+    feeder.acknowledge(seen + 1)
+    assert not [topic for topic, _, _ in feeder.messages if topic == "event"]

@@ -6,7 +6,7 @@ Eigen integratie voor de automatische hooivoederbak (ESP32-C3), via MQTT.
 |---|---|
 | [Protocol v1](protocol/v1/README.md) | concept |
 | Simulator (`simulator/`) | werkt |
-| Integratie `custom_components/voederbak` | discovery, verbindingsstatus, kleppen en instellingen werken; geschiedenis en knoppen volgen |
+| Integratie `custom_components/voederbak` | discovery, verbindingsstatus, kleppen, instellingen en geschiedenis werken; knoppen volgen |
 
 ## Integratie
 
@@ -24,6 +24,8 @@ Elke klep is een `cover` met openen, sluiten en stoppen. Het attribuut `position
 | Voermomenten | `text` | 1 tot 24 lokale tijden, bijvoorbeeld `07:00, 16:30` |
 
 HA toont steeds wat de voederbak echt gebruikt. Weigert hij een wijziging, dan blijft de oude instelling actief en zie je de reden.
+
+De geschiedenis staat in de `event`-entiteit **Activiteit**. Ook wat er gebeurde terwijl HA uitstond, komt alsnog binnen (minstens de laatste 64 gebeurtenissen). De tijdlijn toont het moment van ontvangst; het attribuut `happened_at` is het echte moment. Drie sensoren tonen de volgende voerbeurt, de laatste voerbeurt en het resultaat daarvan.
 
 ## Simulator
 

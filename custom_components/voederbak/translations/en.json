@@ -54,6 +54,74 @@
       "feeding_times": {
         "name": "Feeding times"
       }
+    },
+    "event": {
+      "activity": {
+        "name": "Activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "opening": "Opening",
+              "open_confirmed": "Open, confirmed",
+              "open_failed": "Opening failed",
+              "closing": "Closing",
+              "close_confirmed": "Closed, confirmed",
+              "close_assumed": "Closed, assumed",
+              "close_failed": "Closing failed",
+              "stopped": "Stopped",
+              "feeding_missed": "Feeding missed",
+              "emergency_stop_pressed": "Emergency stop pressed",
+              "emergency_stop_released": "Emergency stop released",
+              "fault_reset": "Fault reset",
+              "config_applied": "Settings applied",
+              "config_rejected": "Settings refused",
+              "boot": "Started",
+              "unknown": "Unknown event"
+            }
+          },
+          "happened_at": {
+            "name": "Happened at"
+          },
+          "flap": {
+            "name": "Flap"
+          },
+          "source": {
+            "name": "Source",
+            "state": {
+              "schedule": "Schedule",
+              "command": "Home Assistant",
+              "local": "At the feeder",
+              "system": "Feeder itself"
+            }
+          },
+          "reason": {
+            "name": "Reason"
+          },
+          "attempt": {
+            "name": "Attempt"
+          },
+          "revision": {
+            "name": "Settings revision"
+          }
+        }
+      }
+    },
+    "sensor": {
+      "next_feeding": {
+        "name": "Next feeding"
+      },
+      "last_feeding": {
+        "name": "Last feeding"
+      },
+      "last_result": {
+        "name": "Last feeding result",
+        "state": {
+          "confirmed": "Succeeded",
+          "partial": "Partly succeeded",
+          "failed": "Failed",
+          "missed": "Missed"
+        }
+      }
     }
   },
   "exceptions": {

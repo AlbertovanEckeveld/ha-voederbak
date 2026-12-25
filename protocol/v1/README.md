@@ -144,8 +144,9 @@ HA verbindt met een schone MQTT-sessie. Events die binnenkomen terwijl HA uit st
 2. De voederbak bewaart minstens de laatste 64 onbevestigde events.
 3. HA slaat een event op en stuurt daarna `event/ack` met het hoogste `seq` dat het zonder gaten heeft verwerkt.
 4. Bij elke start, en als `availability` op `online` komt, stuurt HA de laatst bekende `event/ack`. De voederbak stuurt dan alles met een hoger `seq` opnieuw, van oud naar nieuw.
-5. De voederbak stuurt alles ook opnieuw als een `event/ack` niet hoger is dan de vorige, en elke 60 seconden zolang er onbevestigde events zijn. Dat vangt verloren bevestigingen op.
+5. De voederbak stuurt alle onbevestigde events opnieuw na de eerste `event/ack` sinds het verbinden, na een `event/ack` die niet hoger is dan de vorige, en elke 60 seconden zolang er onbevestigde events zijn. Dat vangt verloren bevestigingen op.
 6. Kent HA het `log_id` nog niet, dan stuurt het `seq: 0` met het `log_id` uit `state`.
+7. HA stuurt de eerste `event/ack` pas als het abonnement op `event` actief is. Anders gaat het antwoord verloren.
 
 HA negeert een `seq` dat het al heeft. Is de buffer vol, dan vervalt het oudste event. `oldest_seq` in `state` laat zien vanaf waar events beschikbaar zijn, zodat HA een blijvend gat herkent en eroverheen stapt. Zonder onbevestigde events is `oldest_seq` gelijk aan `last_seq + 1`.
 

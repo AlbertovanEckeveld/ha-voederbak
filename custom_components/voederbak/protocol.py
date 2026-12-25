@@ -18,6 +18,8 @@ COMMAND = "command"
 COMMAND_RESULT = "command/result"
 CONFIG_SET = "config/set"
 CONFIG_STATE = "config/state"
+EVENT = "event"
+EVENT_ACK = "event/ack"
 INFO = "info"
 STATE = "state"
 
@@ -79,6 +81,36 @@ class Fault(StrEnum):
     UNKNOWN = "unknown"
 
 
+class FeedingResult(StrEnum):
+    """How the last feeding went."""
+
+    CONFIRMED = "confirmed"
+    PARTIAL = "partial"
+    FAILED = "failed"
+    MISSED = "missed"
+
+
+class EventType(StrEnum):
+    """What happened."""
+
+    OPENING = "opening"
+    OPEN_CONFIRMED = "open_confirmed"
+    OPEN_FAILED = "open_failed"
+    CLOSING = "closing"
+    CLOSE_CONFIRMED = "close_confirmed"
+    CLOSE_ASSUMED = "close_assumed"
+    CLOSE_FAILED = "close_failed"
+    STOPPED = "stopped"
+    FEEDING_MISSED = "feeding_missed"
+    EMERGENCY_STOP_PRESSED = "emergency_stop_pressed"
+    EMERGENCY_STOP_RELEASED = "emergency_stop_released"
+    FAULT_RESET = "fault_reset"
+    CONFIG_APPLIED = "config_applied"
+    CONFIG_REJECTED = "config_rejected"
+    BOOT = "boot"
+    UNKNOWN = "unknown"
+
+
 @dataclass(frozen=True, slots=True)
 class Info:
     """Identity of a feeder."""
@@ -97,6 +129,29 @@ class Flap:
     state: FlapState
     position_source: PositionSource
     fault: Fault | None
+
+
+@dataclass(frozen=True, slots=True)
+class State:
+    """Status of a feeder; times are Unix seconds."""
+
+    flaps: dict[int, Flap]
+    next_feeding: int | None
+    last_feeding: int | None
+    last_result: FeedingResult | None
+    log_id: str
+    oldest_seq: int
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    """Something that happened, at ts if the clock was right."""
+
+    log_id: str
+    seq: int
+    ts: int | None
+    type: EventType
+    details: dict[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,8 +232,47 @@ def parse_info(info_topic: str, payload: str | bytes) -> Info:
     )
 
 
-def parse_state(payload: str | bytes) -> dict[int, Flap]:
-    """Parse the state message into the status per flap."""
+def _optional_int(data: dict[str, Any], key: str) -> int | None:
+    return None if data.get(key) is None else _get(data, key, int)
+
+
+def parse_state(payload: str | bytes) -> State:
+    """Parse the state message."""
+    data = _load(payload)
+    last = data.get("last_feeding")
+    result = None if last is None else _get(last, "result", str)
+    return State(
+        flaps=_parse_flaps(data),
+        next_feeding=_optional_int(data, "next_feeding"),
+        last_feeding=None if last is None else _get(last, "ts", int),
+        last_result=FeedingResult(result) if result in set(FeedingResult) else None,
+        log_id=_get(data, "log_id", str),
+        oldest_seq=_get(data, "oldest_seq", int),
+    )
+
+
+def parse_event(payload: str | bytes) -> Event:
+    """Parse an event."""
+    data = _load(payload)
+    return Event(
+        log_id=_get(data, "log_id", str),
+        seq=_get(data, "seq", int),
+        ts=_optional_int(data, "ts"),
+        type=_known(EventType, data.get("type"), EventType.UNKNOWN),
+        details={
+            key: data[key]
+            for key in ("flap", "source", "reason", "attempt", "revision")
+            if data.get(key) is not None
+        },
+    )
+
+
+def build_event_ack(log_id: str, seq: int) -> str:
+    """Return the payload that confirms all events up to seq."""
+    return json.dumps({"log_id": log_id, "seq": seq})
+
+
+def _parse_flaps(data: dict[str, Any]) -> dict[int, Flap]:
     return {
         _get(flap, "id", int): Flap(
             state=_known(FlapState, flap.get("state"), FlapState.UNKNOWN),
@@ -191,7 +285,7 @@ def parse_state(payload: str | bytes) -> dict[int, Flap]:
                 else _known(Fault, flap["fault"], Fault.UNKNOWN)
             ),
         )
-        for flap in _get(_load(payload), "flaps", list)
+        for flap in _get(data, "flaps", list)
     }
 
 

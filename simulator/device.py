@@ -125,6 +125,7 @@ class Device:
         self.hardware = hardware
         self.restart_requested = False
         self.connected = False
+        self._resend_on_ack = False
         self._flash = flash
         self._publish_raw = publish
         self._now = now
@@ -217,6 +218,7 @@ class Device:
     def on_connect(self) -> None:
         """Announce the feeder after connecting to the broker."""
         self.connected = True
+        self._resend_on_ack = True
         self._last_resend = self._now
         self._publish("info", self._info(), retain=True)
         self._publish_config()
@@ -631,11 +633,13 @@ class Device:
     def _handle_ack(self, ack: Any) -> None:
         if not _is_valid("event_ack", ack) or ack["log_id"] != self._log_id:
             return
-        if ack["seq"] <= self._acked:
-            self._resend_events()
-            return
-        self._acked = min(ack["seq"], self._seq)
+        # After connecting, events may have been missed even if this one is new.
+        resend = self._resend_on_ack or ack["seq"] <= self._acked
+        self._resend_on_ack = False
+        self._acked = max(self._acked, min(ack["seq"], self._seq))
         self._events = [event for event in self._events if event["seq"] > self._acked]
+        if resend:
+            self._resend_events()
 
     def _handle_config(self, config: Any) -> None:
         revision = config.get("revision") if isinstance(config, dict) else None

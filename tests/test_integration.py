@@ -12,11 +12,12 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_state_change_event
 from jsonschema import Draft202012Validator
 import pytest
 from pytest_homeassistant_custom_component.common import (
@@ -37,7 +38,12 @@ SCHEDULE = "switch.voederbak_0001_feeding_schedule"
 DURATION = "number.voederbak_0001_feeding_duration"
 TIMES = "text.voederbak_0001_feeding_times"
 # Topics that Home Assistant publishes: schema and retain flag.
-OUTGOING = {"command": ("command", False), "config/set": ("config_set", True)}
+OUTGOING = {
+    "command": ("command", False),
+    "config/set": ("config_set", True),
+    "event/ack": ("event_ack", False),
+}
+ACTIVITY = "event.voederbak_0001_activity"
 
 
 class Bridge:
@@ -50,6 +56,7 @@ class Bridge:
         self.hass = hass
         self.commands: list[dict[str, Any]] = []
         self.configs: list[dict[str, Any]] = []
+        self.acks: list[dict[str, Any]] = []
         self.silent = False
         self.retained: dict[str, str] = {}
         self.hardware = Hardware()
@@ -90,7 +97,8 @@ class Bridge:
         data = json.loads(path.read_text())
         message = json.loads(payload)
         Draft202012Validator(data).validate(message)
-        (self.commands if name == "command" else self.configs).append(message)
+        sent = {"command": self.commands, "config/set": self.configs}
+        sent.get(name, self.acks).append(message)
         if not self.silent:
             self.device.handle_message(name, payload.encode(), retained=False)
 
@@ -105,7 +113,9 @@ class Bridge:
 
 
 @pytest.fixture(autouse=True)
-def _custom_integrations(enable_custom_integrations: None) -> None:
+def _custom_integrations(
+    enable_custom_integrations: None, hass_storage: dict[str, Any]
+) -> None:
     """Load the integration from this repository."""
 
 
@@ -122,8 +132,22 @@ def bridge(
     """Return a feeder that is not connected yet, between two feedings."""
     freezer.move_to("2026-12-28 08:00:00+00:00")
     bridge = Bridge(hass, mqtt_mock, freezer)
-    with patch(
-        "custom_components.voederbak.feeder.mqtt.async_subscribe", bridge.subscribe
+
+    def subscribe_done(
+        hass: HomeAssistant, topic: str, qos: int, done: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Report the subscription, which the mocked broker does not."""
+        hass.loop.call_soon(done)
+        return lambda: None
+
+    with (
+        patch(
+            "custom_components.voederbak.feeder.mqtt.async_subscribe", bridge.subscribe
+        ),
+        patch(
+            "custom_components.voederbak.feeder.mqtt.async_on_subscribe_done",
+            subscribe_done,
+        ),
     ):
         yield bridge
 
@@ -242,13 +266,18 @@ async def test_invalid_state_is_ignored(
 async def test_unknown_values(hass: HomeAssistant, feeder: Bridge) -> None:
     """Values of newer firmware are unknown, and a fault stays visible."""
     flap = {"id": 1, "state": "half", "position_source": "camera", "fault": "ice"}
-    async_fire_mqtt_message(hass, f"{BASE}/state", json.dumps({"flaps": [flap]}))
+    state = json.loads(feeder.retained[f"{BASE}/state"])
+    state |= {"flaps": [flap], "last_feeding": {"ts": 1, "result": "eaten"}}
+    async_fire_mqtt_message(hass, f"{BASE}/state", json.dumps(state))
     await hass.async_block_till_done()
     state = hass.states.get(FLAP_1)
     assert state.state == "unknown"
     assert state.attributes["position_source"] == "none"
     assert state.attributes["fault"] == "unknown"
     assert hass.states.get(FLAP_2).state == "unavailable"
+    assert hass.states.get("sensor.voederbak_0001_last_feeding_result").state == (
+        "unknown"
+    )
 
 
 async def test_firmware_update(
@@ -466,3 +495,175 @@ async def test_invalid_config_is_ignored(hass: HomeAssistant, feeder: Bridge) ->
         feeder.publish("config/state", json.dumps(config))
     await hass.async_block_till_done()
     assert hass.states.get(DURATION).state == "15"
+
+
+@pytest.fixture
+def history(hass: HomeAssistant) -> list[tuple[str, dict[str, Any]]]:
+    """Collect the events that the user sees."""
+    seen = []
+
+    @callback
+    def collect(event: Any) -> None:
+        old, new = event.data["old_state"], event.data["new_state"]
+        if new is None or new.state in ("unknown", "unavailable"):
+            return
+        # Coming back after a reload is not a new event.
+        restored = old is None or old.state == "unavailable"
+        if not restored and old.state != new.state:
+            seen.append((new.attributes["event_type"], dict(new.attributes)))
+
+    async_track_state_change_event(hass, ACTIVITY, collect)
+    return seen
+
+
+def _types(history: list[tuple[str, dict[str, Any]]]) -> list[str]:
+    return [event_type for event_type, _ in history]
+
+
+START = ["boot", "closing", "closing", "close_assumed", "close_assumed"]
+FEEDING = ["opening", "opening", "open_confirmed", "open_confirmed", *START[1:]]
+
+
+async def test_feeding_history(
+    hass: HomeAssistant, history: list[Any], feeder: Bridge
+) -> None:
+    """A feeding is in the history and the feeder can forget it."""
+    assert _types(history) == START
+    assert hass.states.get("sensor.voederbak_0001_next_feeding").state == (
+        "2026-12-28T09:00:00+00:00"
+    )
+    history.clear()
+    await feeder.run(80 * 60)
+    assert _types(history) == FEEDING
+    # Home Assistant runs in the time zone of the test setup.
+    happened_at = datetime.fromisoformat(history[0][1]["happened_at"])
+    assert happened_at == datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
+    assert history[0][1]["source"] == "schedule"
+    assert history[0][1]["flap"] == 1
+    assert hass.states.get("sensor.voederbak_0001_last_feeding").state == (
+        "2026-12-28T09:00:00+00:00"
+    )
+    assert hass.states.get("sensor.voederbak_0001_last_feeding_result").state == (
+        "confirmed"
+    )
+    assert feeder.device._events == []
+
+
+async def test_history_while_home_assistant_was_off(
+    hass: HomeAssistant, history: list[Any], feeder: Bridge
+) -> None:
+    """Missed events arrive once, in order, after the entities are ready."""
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    history.clear()
+    await feeder.run(80 * 60)
+    assert history == []
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _types(history) == FEEDING
+    assert feeder.device._events == []
+
+    # A second restart brings nothing back.
+    history.clear()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await feeder.run(120)
+    assert history == []
+
+
+async def test_lost_confirmation(
+    hass: HomeAssistant, history: list[Any], feeder: Bridge
+) -> None:
+    """Repeated events are confirmed again but not shown again."""
+    history.clear()
+    feeder.silent = True
+    feeder.hardware.emergency_stop_pressed = True
+    await feeder.run(1)
+    assert _types(history) == ["emergency_stop_pressed"]
+    assert feeder.device._events
+    feeder.silent = False
+    await feeder.run(61)
+    assert _types(history) == ["emergency_stop_pressed"]
+    assert feeder.device._events == []
+
+
+def _event(feeder: Bridge, seq: int, **changes: Any) -> str:
+    log_id = feeder.device._log_id
+    event = {"log_id": log_id, "seq": seq, "ts": None, "type": "stopped"}
+    return json.dumps(event | {"source": "local", "flap": None} | changes)
+
+
+async def test_lost_event(
+    hass: HomeAssistant, history: list[Any], feeder: Bridge
+) -> None:
+    """After a gap nothing is confirmed until the lost event arrives."""
+    history.clear()
+    feeder.silent = True
+    last = feeder.acks[-1]["seq"]
+    for seq in (last + 2, last + 1, last + 2):
+        feeder.publish("event", _event(feeder, seq, attempt=seq), retain=False)
+        await hass.async_block_till_done()
+    assert [attributes["attempt"] for _, attributes in history] == [last + 1, last + 2]
+    assert feeder.acks[-1]["seq"] == last + 2
+
+
+async def test_dropped_events(
+    hass: HomeAssistant, history: list[Any], feeder: Bridge
+) -> None:
+    """Events that the feeder no longer has are skipped."""
+    history.clear()
+    feeder.silent = True
+    state = json.loads(feeder.retained[f"{BASE}/state"])
+    feeder.publish("state", json.dumps(state | {"oldest_seq": 50}))
+    feeder.publish("event", _event(feeder, 50), retain=False)
+    await hass.async_block_till_done()
+    assert _types(history) == ["stopped"]
+    assert feeder.acks[-1]["seq"] == 50
+
+
+async def test_new_log(hass: HomeAssistant, history: list[Any], feeder: Bridge) -> None:
+    """After the flash was erased the numbers start again."""
+    history.clear()
+    feeder.device = Device(
+        DEVICE_ID, feeder.hardware, Flash(), feeder.publish, feeder.now
+    )
+    feeder.device.on_connect()
+    await hass.async_block_till_done()
+    assert _types(history) == ["boot"]
+    assert feeder.device._events == []
+
+
+async def test_unknown_event(
+    hass: HomeAssistant, history: list[Any], feeder: Bridge
+) -> None:
+    """An event of newer firmware does not block the history."""
+    history.clear()
+    seq = feeder.acks[-1]["seq"] + 1
+    for payload in ("{", _event(feeder, seq, type="cleaned")):
+        feeder.publish("event", payload, retain=False)
+    await hass.async_block_till_done()
+    assert _types(history) == ["unknown"]
+    assert feeder.acks[-1]["seq"] == seq
+
+
+async def test_history_survives_offline(
+    hass: HomeAssistant, history: list[Any], feeder: Bridge
+) -> None:
+    """The last event stays visible, and nothing is confirmed while offline."""
+    acks = len(feeder.acks)
+    feeder.publish("availability", "offline")
+    await hass.async_block_till_done()
+    assert hass.states.get(ACTIVITY).attributes["event_type"] == "close_assumed"
+    assert len(feeder.acks) == acks
+
+
+async def test_removed_feeder_is_forgotten(
+    hass: HomeAssistant, feeder: Bridge, hass_storage: dict[str, Any]
+) -> None:
+    """Removing the feeder also removes what was stored about it."""
+    key = f"{DOMAIN}.{DEVICE_ID}"
+    assert hass_storage[key]["data"]["seq"] == feeder.acks[-1]["seq"]
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert key not in hass_storage

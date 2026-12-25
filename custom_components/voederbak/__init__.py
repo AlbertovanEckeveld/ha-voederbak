@@ -6,10 +6,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import DOMAIN
-from .feeder import Feeder, VoederbakConfigEntry
+from .feeder import Feeder, VoederbakConfigEntry, event_store
 from .protocol import UnsupportedProtocolError
 
-PLATFORMS = [Platform.COVER, Platform.NUMBER, Platform.SWITCH, Platform.TEXT]
+PLATFORMS = [
+    Platform.COVER,
+    Platform.EVENT,
+    Platform.NUMBER,
+    Platform.SENSOR,
+    Platform.SWITCH,
+    Platform.TEXT,
+]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: VoederbakConfigEntry) -> bool:
@@ -31,9 +38,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoederbakConfigEntry) ->
         ) from err
     entry.runtime_data = feeder
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await feeder.async_start_events()
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VoederbakConfigEntry) -> bool:
     """Unload a feeder."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: VoederbakConfigEntry) -> None:
+    """Forget which events were handled."""
+    assert entry.unique_id is not None
+    await event_store(hass, entry.unique_id).async_remove()

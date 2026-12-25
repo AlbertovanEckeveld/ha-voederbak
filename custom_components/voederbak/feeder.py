@@ -12,6 +12,7 @@ from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .protocol import (
@@ -20,21 +21,27 @@ from .protocol import (
     COMMAND_RESULT,
     CONFIG_SET,
     CONFIG_STATE,
+    EVENT,
+    EVENT_ACK,
     INFO,
     ONLINE,
     RESULT_TIMEOUT,
     STATE,
     Action,
     CommandResult,
+    Event,
     Flap,
     Info,
     ProtocolError,
     Settings,
+    State,
     UnsupportedProtocolError,
     build_command,
     build_config,
+    build_event_ack,
     parse_command_result,
     parse_config,
+    parse_event,
     parse_info,
     parse_state,
     topic,
@@ -49,6 +56,11 @@ CONFIG_REJECT_REASONS = {"invalid", "invalid_schedule", "overlap", "stale_revisi
 type VoederbakConfigEntry = ConfigEntry[Feeder]
 
 
+def event_store(hass: HomeAssistant, device_id: str) -> Store[dict[str, Any]]:
+    """Return the storage of the last event that was handled."""
+    return Store(hass, 1, f"{DOMAIN}.{device_id}")
+
+
 class Feeder:
     """Follow the status of a feeder and send it commands."""
 
@@ -58,7 +70,7 @@ class Feeder:
         """Prepare the connection."""
         assert entry.unique_id is not None
         self.id = entry.unique_id
-        self.flaps: dict[int, Flap] = {}
+        self.state: State | None = None
         self.settings: Settings | None = None
         self._hass = hass
         self._entry = entry
@@ -66,6 +78,13 @@ class Feeder:
         self._info: asyncio.Future[Info] = hass.loop.create_future()
         self._listeners: set[CALLBACK_TYPE] = set()
         self._pending: dict[str, asyncio.Future[CommandResult]] = {}
+        self._event_listeners: set[Callable[[Event], None]] = set()
+        self._store = event_store(hass, entry.unique_id)
+        self._events_started = False
+        self._log_id: str | None = None
+        self._last_seq = 0
+        self._ack_wanted = False
+        self._ack_running = False
         self._config_lock = asyncio.Lock()
         # Revision that was sent, and why it was refused or None if accepted.
         self._sent_config: tuple[int, asyncio.Future[str | None]] | None = None
@@ -73,7 +92,12 @@ class Feeder:
     @property
     def available(self) -> bool:
         """Return whether the feeder is connected and its status is known."""
-        return self._online and bool(self.flaps)
+        return self._online and self.state is not None
+
+    @property
+    def flaps(self) -> dict[int, Flap]:
+        """Return the status per flap."""
+        return self.state.flaps if self.state else {}
 
     async def async_connect(self) -> None:
         """Subscribe and wait until the feeder has introduced itself.
@@ -97,6 +121,108 @@ class Feeder:
         )
         async with asyncio.timeout(INFO_TIMEOUT):
             self.info = await self._info
+
+    async def async_start_events(self) -> None:
+        """Receive events, also those from before Home Assistant started.
+
+        Call this when the entities are ready, because a handled event is
+        confirmed to the feeder and never comes again.
+        """
+        if stored := await self._store.async_load():
+            self._log_id = stored["log_id"]
+            self._last_seq = stored["seq"]
+        self._entry.async_on_unload(
+            await mqtt.async_subscribe(
+                self._hass, topic(self.id, EVENT), self._on_event, qos=1
+            )
+        )
+        # The feeder answers a confirmation with the events that were missed.
+        # Wait for the subscription, or that answer is lost.
+        self._entry.async_on_unload(
+            mqtt.async_on_subscribe_done(
+                self._hass, topic(self.id, EVENT), 1, self._on_events_subscribed
+            )
+        )
+        self._entry.async_on_unload(self._stop_events)
+
+    @callback
+    def _on_events_subscribed(self) -> None:
+        self._events_started = True
+        self._confirm_events()
+
+    @callback
+    def _stop_events(self) -> None:
+        self._events_started = False
+
+    @callback
+    def async_add_event_listener(
+        self, listener: Callable[[Event], None]
+    ) -> Callable[[], None]:
+        """Call the listener once for each event, in order."""
+        self._event_listeners.add(listener)
+        return lambda: self._event_listeners.discard(listener)
+
+    @callback
+    def _on_event(self, message: mqtt.ReceiveMessage) -> None:
+        try:
+            event = parse_event(message.payload)
+        except ProtocolError as err:
+            _LOGGER.warning("Ignoring invalid event of feeder %s: %s", self.id, err)
+            return
+        if self.state is None or event.log_id != self.state.log_id:
+            return
+        self._follow_log(event.log_id)
+        if event.seq <= self._last_seq:
+            # The feeder missed the confirmation.
+            self._confirm_events()
+            return
+        if event.seq > self._last_seq + 1 and event.seq > self.state.oldest_seq:
+            # An earlier event was lost on the way; the feeder sends all
+            # unconfirmed events again.
+            return
+        self._last_seq = event.seq
+        for listener in list(self._event_listeners):
+            listener(event)
+        self._confirm_events()
+
+    @callback
+    def _follow_log(self, log_id: str) -> None:
+        """Start from the beginning when the feeder has a new log."""
+        if log_id != self._log_id:
+            self._log_id = log_id
+            self._last_seq = 0
+
+    @callback
+    def _confirm_events(self) -> None:
+        """Confirm the handled events; the feeder answers with newer ones."""
+        if not self._events_started or not self._online or self.state is None:
+            return
+        self._follow_log(self.state.log_id)
+        self._ack_wanted = True
+        if not self._ack_running:
+            self._ack_running = True
+            self._hass.async_create_task(self._async_save_and_ack())
+
+    async def _async_save_and_ack(self) -> None:
+        """Save first, so an event is never confirmed and then forgotten."""
+        try:
+            while self._ack_wanted:
+                self._ack_wanted = False
+                assert self._log_id is not None
+                log_id, seq = self._log_id, self._last_seq
+                await self._store.async_save({"log_id": log_id, "seq": seq})
+                await mqtt.async_publish(
+                    self._hass,
+                    topic(self.id, EVENT_ACK),
+                    build_event_ack(log_id, seq),
+                    qos=1,
+                    retain=False,
+                )
+        except HomeAssistantError as err:
+            # The next connection confirms again.
+            _LOGGER.debug("Could not confirm events of feeder %s: %s", self.id, err)
+        finally:
+            self._ack_running = False
 
     @callback
     def async_add_listener(self, listener: CALLBACK_TYPE) -> Callable[[], None]:
@@ -212,6 +338,7 @@ class Feeder:
     def _on_availability(self, message: mqtt.ReceiveMessage) -> None:
         self._online = message.payload == ONLINE
         self._notify()
+        self._confirm_events()
 
     @callback
     def _on_connection(self, connected: bool) -> None:
@@ -223,11 +350,15 @@ class Feeder:
     @callback
     def _on_state(self, message: mqtt.ReceiveMessage) -> None:
         try:
-            self.flaps = parse_state(message.payload)
+            state = parse_state(message.payload)
         except ProtocolError as err:
             _LOGGER.warning("Ignoring invalid state of feeder %s: %s", self.id, err)
             return
+        new_log = self.state is None or state.log_id != self.state.log_id
+        self.state = state
         self._notify()
+        if new_log:
+            self._confirm_events()
 
     @callback
     def _on_command_result(self, message: mqtt.ReceiveMessage) -> None:

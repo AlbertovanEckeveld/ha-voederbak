@@ -54,6 +54,74 @@
       "feeding_times": {
         "name": "Voermomenten"
       }
+    },
+    "event": {
+      "activity": {
+        "name": "Activiteit",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "opening": "Gaat open",
+              "open_confirmed": "Open, bevestigd",
+              "open_failed": "Openen mislukt",
+              "closing": "Gaat dicht",
+              "close_confirmed": "Dicht, bevestigd",
+              "close_assumed": "Dicht, aangenomen",
+              "close_failed": "Sluiten mislukt",
+              "stopped": "Gestopt",
+              "feeding_missed": "Voerbeurt gemist",
+              "emergency_stop_pressed": "Noodstop ingedrukt",
+              "emergency_stop_released": "Noodstop losgelaten",
+              "fault_reset": "Storing opgeheven",
+              "config_applied": "Instellingen toegepast",
+              "config_rejected": "Instellingen geweigerd",
+              "boot": "Opgestart",
+              "unknown": "Onbekende gebeurtenis"
+            }
+          },
+          "happened_at": {
+            "name": "Gebeurd op"
+          },
+          "flap": {
+            "name": "Klep"
+          },
+          "source": {
+            "name": "Aanleiding",
+            "state": {
+              "schedule": "Voerschema",
+              "command": "Home Assistant",
+              "local": "Bij de voederbak",
+              "system": "Voederbak zelf"
+            }
+          },
+          "reason": {
+            "name": "Reden"
+          },
+          "attempt": {
+            "name": "Poging"
+          },
+          "revision": {
+            "name": "Instellingenversie"
+          }
+        }
+      }
+    },
+    "sensor": {
+      "next_feeding": {
+        "name": "Volgende voerbeurt"
+      },
+      "last_feeding": {
+        "name": "Laatste voerbeurt"
+      },
+      "last_result": {
+        "name": "Resultaat laatste voerbeurt",
+        "state": {
+          "confirmed": "Gelukt",
+          "partial": "Deels gelukt",
+          "failed": "Mislukt",
+          "missed": "Gemist"
+        }
+      }
     }
   },
   "exceptions": {
