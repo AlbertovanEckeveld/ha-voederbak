@@ -887,6 +887,7 @@ async def test_buttons(
         "button", "press", {"entity_id": "button.voederbak_0001_restart"}, blocking=True
     )
     assert feeder.device.restart_requested
+    feeder.device.restart_requested = False  # it has restarted
     entity_id = entity_registry.async_get_entity_id(
         "button", DOMAIN, f"{DEVICE_ID}_reset_fault"
     )

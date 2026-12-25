@@ -226,7 +226,7 @@
     "fault_open_timeout_title": "klep gaat niet open",
     "fault_open_timeout_message": "Klep {flap} ging na meerdere pogingen niet open en is geblokkeerd.",
     "fault_close_timeout_title": "klep gaat niet dicht",
-    "fault_close_timeout_message": "Klep {flap} ging na meerdere pogingen niet dicht en is geblokkeerd.",
+    "fault_close_timeout_message": "Klep {flap} ging niet dicht en is geblokkeerd.",
     "fault_sensor_conflict_title": "sensorstoring",
     "fault_sensor_conflict_message": "De sensoren van klep {flap} melden tegelijk open en dicht. De klep is geblokkeerd.",
     "fault_unknown_title": "storing",

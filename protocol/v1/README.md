@@ -61,7 +61,7 @@ Een storing hoort bij één klep. De andere klep blijft gewoon werken.
 |---|---|
 | `null` | geen storing |
 | `open_timeout` | open-sensor niet bereikt na alle pogingen |
-| `close_timeout` | dicht-sensor niet bereikt na alle pogingen (alleen met dicht-sensor) |
+| `close_timeout` | dicht-sensor niet bereikt na alle pogingen; zonder dicht-sensor: de open-sensor is na het sluiten nog actief |
 | `sensor_conflict` | open- en dicht-sensor tegelijk actief |
 
 Een klep met een storing beweegt niet meer tot `reset_fault` of een stroomonderbreking.
@@ -109,7 +109,7 @@ Gedrag:
 
 - Een klep die al in de gevraagde positie staat, beweegt niet en meldt meteen de uitkomst.
 - Een nieuwe opdracht voor een bewegende klep vervangt de vorige. Alleen de nieuwste krijgt een uitkomst.
-- Bij omkeren van de draairichting staat de motor eerst minstens 0,5 seconde stil.
+- Na het uitschakelen staat een motor minstens 0,5 seconde stil voordat hij weer start, ook na `stop`.
 - Na `stop` blijft de klep staan tot de voerduur om is, een nieuwe opdracht of het volgende voermoment.
 - Na `reset_fault` **beweegt de klep direct** naar de positie die hij op dat moment hoort te hebben.
 
@@ -170,7 +170,7 @@ HA negeert een `seq` dat het al heeft. Is de buffer vol, dan vervalt het oudste 
 | `open_failed` | alle pogingen mislukt |
 | `close_confirmed` | dicht-sensor bereikt |
 | `close_assumed` | looptijd verstreken, geen dicht-sensor |
-| `close_failed` | dicht-sensor niet bereikt na alle pogingen |
+| `close_failed` | dicht-sensor niet bereikt na alle pogingen; zonder dicht-sensor: de open-sensor is na het sluiten nog actief |
 | `stopped` | gestopt door opdracht of noodstop |
 | `feeding_missed` | voermoment helemaal voorbij zonder dat het kon starten; `reason` zegt waarom |
 | `emergency_stop_pressed`, `emergency_stop_released` | noodstop |

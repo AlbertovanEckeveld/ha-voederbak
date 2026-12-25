@@ -226,7 +226,7 @@
     "fault_open_timeout_title": "flap does not open",
     "fault_open_timeout_message": "Flap {flap} did not open after several attempts and is blocked.",
     "fault_close_timeout_title": "flap does not close",
-    "fault_close_timeout_message": "Flap {flap} did not close after several attempts and is blocked.",
+    "fault_close_timeout_message": "Flap {flap} did not close and is blocked.",
     "fault_sensor_conflict_title": "sensor fault",
     "fault_sensor_conflict_message": "The sensors of flap {flap} say it is open and closed at the same time. The flap is blocked.",
     "fault_unknown_title": "fault",

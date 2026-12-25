@@ -52,14 +52,21 @@ Problemen verschijnen altijd als melding in HA. Kies bij de integratie onder **C
 
 De Arduino-sketch voor de ESP32-C3 staat in `firmware/automatische_voederbak`.
 
-> **Relais op GPIO21.** Dat is ook de seriële TX-pin, dus het relais "motor 2 open" kan bij opstarten en flashen kort aangaan. Software kan dat niet voorkomen. Verplaats het relais naar GPIO0 en zet `MOTOR2_2` in `automatische_voederbak.ino` op 0. Haal tot die tijd altijd de 230V van de motoren voordat je flasht of herstart.
+> **Relais op GPIO6: haal weerstand R3 van de print.** GPIO6 was bedoeld voor een dichtsensor en R3 (1k) trekt die pin naar 3,3V. Tijdens opstarten, resetten en flashen stuurt de ESP32 de pin nog niet aan, en dan kan het relais "motor 2 open" aangaan. Software kan dat niet voorkomen. Een weerstand van 10k van GPIO6 naar GND houdt het relais daarna zeker uit. Haal tot die tijd altijd de 230V van de motoren voordat je flasht of herstart.
+
+| GPIO | Functie |
+|---|---|
+| 3 / 2 | motor 1 dicht / open |
+| 1 / 6 | motor 2 dicht / open |
+| 5 / 7 | opensensor klep 1 / klep 2 |
+| 10 | noodstop |
 
 1. Installeer in de Arduino IDE het bordpakket **esp32** van Espressif (getest met 4.0.0) en de bibliotheek **ArduinoJson** (7.4.3).
-2. Kopieer `secrets_voorbeeld.h` naar `secrets.h` en vul wifi, broker en wachtwoord in. Dit bestand komt niet in git.
+2. Kopieer `secrets_example.h` naar `secrets.h` en vul wifi, broker (bijvoorbeeld `192.168.1.10`), tijdserver en wachtwoord in. Zonder eigen tijdserver laat je `NTP_SERVER` leeg. Dit bestand komt niet in git.
 3. Haal de 230V van de motoren. Kies het bord **ESP32C3 Dev Module** en upload.
 4. Maak op de broker een account voor de voederbak. De gebruikersnaam is het MAC-adres in kleine letters zonder dubbele punten, bijvoorbeeld `0251a0000001`. Het MAC-adres staat in de uitvoer van het uploaden.
 5. Controleer in Home Assistant, nog steeds zonder 230V, of de voederbak verschijnt en of de juiste relais klikken bij openen, sluiten en stoppen.
-6. Druk op de noodstop. Home Assistant moet hem dan melden. Meldt hij de noodstop juist als die niet is ingedrukt, verander dan `NOODSTOP_INGEDRUKT` in `automatische_voederbak.ino` in `HIGH`.
+6. Druk op de noodstop. Home Assistant moet hem dan melden. Meldt hij de noodstop juist als die niet is ingedrukt, verander dan `EMERGENCY_STOP_ACTIVE` in `automatische_voederbak.ino` in `HIGH`.
 7. Sluit pas daarna de 230V aan en blijf bij de eerste voerbeurten kijken.
 
 Na de eerste start gebruikt de voederbak zijn ingebouwde schema tot Home Assistant andere instellingen stuurt.

@@ -1,35 +1,34 @@
-  
-#include <WiFi.h>                                                   // include de WiFi library
+#include <WiFi.h>                                                   // include the WiFi library
 #include "secrets.h"
 
-const unsigned long WIFI_CHECK_INTERVAL = 10000;                    // elke 10 seconden wordt de wifi verbinding gecheckt
-unsigned long laatsteWifiCheck = 0;
+const unsigned long WIFI_CHECK_INTERVAL = 10000;                    // try to reconnect every 10 seconds
+unsigned long lastWifiCheck = 0;
 
-void connectWifi() {                                                // functie die de WiFi verbinding opzet, zonder erop te wachten
-  WiFi.mode(WIFI_STA);                                              // WiFi modus WiFi_STA
+void connectWifi() {                                                // set up the WiFi connection, without waiting for it
+  WiFi.mode(WIFI_STA);
 
-  WiFi.setHostname("AlbertoVE-voederbak");                          // zet de hostname van de ESP32
+  WiFi.setHostname("AlbertoVE-voederbak");                          // set the hostname of the ESP32
 
-  WiFi.begin(WIFI_SSID, WIFI_WACHTWOORD);                           // probeer een verbinding op te zetten met de gegeven SSID en wachtwoord
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);                             // try to connect with the given SSID and password
 
-  laatsteWifiCheck = millis();
-  Serial.println("Verbinden met WiFi");
+  lastWifiCheck = millis();
+  Serial.println("Connecting to WiFi");
 }
 
-void checkWifi() {                                                  // functie die de WiFi verbinding controleert en herstelt als de verbinding verloren is
+void checkWifi() {                                                  // check the WiFi connection and restore it if it was lost
 
-  if (WiFi.status() == WL_CONNECTED) {                              // de verbinding is nog gewoon actief
-    laatsteWifiCheck = millis();
+  if (WiFi.status() == WL_CONNECTED) {                              // the connection is still fine
+    lastWifiCheck = millis();
     return;
   }
 
-  if (millis() - laatsteWifiCheck >= WIFI_CHECK_INTERVAL) {         // als de verbinding niet actief is, probeer het elke WIFI_CHECK_INTERVAL opnieuw
-    Serial.println("WiFi kwijt, opnieuw verbinden...");
+  if (millis() - lastWifiCheck >= WIFI_CHECK_INTERVAL) {            // no connection: try again every WIFI_CHECK_INTERVAL
+    Serial.println("WiFi lost, reconnecting...");
     connectWifi();
   }
 }
 
-int wifiSignaal() {                                                 // sterkte van het signaal in dBm
+int wifiSignal() {                                                  // signal strength in dBm
   int rssi = WiFi.RSSI();
   return rssi < 0 ? rssi : 0;
 }

@@ -314,6 +314,36 @@ def test_stop_and_reverse(feeder: Feeder) -> None:
     assert feeder.flap_states()[0] == "stopped"
 
 
+def test_pause_after_stop(feeder: Feeder) -> None:
+    """The motor also pauses when it was stopped before it reverses."""
+    feeder.command("open", 1)
+    feeder.run(5)
+    feeder.command("stop", 1)
+    feeder.command("close", 1)
+    assert feeder.hardware.flaps[1].motor is None
+    feeder.run(1)
+    assert feeder.hardware.flaps[1].motor == "close"
+
+
+def test_flap_that_does_not_close(feeder: Feeder) -> None:
+    """A flap that is still open after closing is not reported as closed."""
+    feeder.command("open", 1)
+    feeder.run(30)
+    feeder.hardware.flaps[1].jammed = True
+    feeder.command("close", 1)
+    feeder.run(30)
+    assert feeder.events(1)[-2:] == ["closing", "close_failed"]
+    assert feeder.state["flaps"][0]["fault"] == "close_timeout"
+    assert feeder.hardware.flaps[1].motor is None
+
+
+def test_no_movement_while_restarting(feeder: Feeder) -> None:
+    """A command just before the restart does not start a motor."""
+    feeder.command("reboot")
+    feeder.command("open")
+    assert all(flap.motor is None for flap in feeder.hardware.flaps.values())
+
+
 @pytest.mark.closed_sensor
 def test_closed_sensor_confirms_closing(feeder: Feeder) -> None:
     """With a closed sensor, closing is measured instead of assumed."""

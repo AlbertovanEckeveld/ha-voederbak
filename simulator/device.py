@@ -23,7 +23,7 @@ SCHEMAS = Path(__file__).parent.parent / "protocol" / "v1" / "schemas"
 OPEN_TIMEOUT = {1: 20.0, 2: 30.0}
 CLOSE_TIME = {1: 19.0, 2: 27.0}
 MAX_ATTEMPTS = 3
-REVERSE_DELAY = 0.5
+MOTOR_PAUSE = 0.5
 CLOCK_GRACE = 60
 STATE_INTERVAL = 60
 EVENT_RESEND_INTERVAL = 60
@@ -86,6 +86,7 @@ class FlapControl:
         self.hold: str | None = None
         self.moving: Direction | None = None
         self.motor_starts_at = 0.0
+        self.motor_off_since = 0.0
         self.attempt = 0
         self.move_source = "system"
         self.command_id: str | None = None
@@ -166,6 +167,7 @@ class Device:
             for flap in self.flaps.values():
                 flap.fault = None
         for flap_id, flap in self.flaps.items():
+            flap.motor_off_since = now
             self._read_position_at_boot(flap_id, flap)
 
         from_command = boot_reason == "command"
@@ -377,9 +379,10 @@ class Device:
             if command_id:
                 self._emit_arrival(flap_id, direction, source, command_id, 1)
             return
-        reversing = flap.moving is not None
+        self._motor_off(flap_id)
         flap.move_source, flap.command_id = source, command_id
-        self._begin_attempt(flap_id, direction, 1, REVERSE_DELAY if reversing else 0)
+        pause = max(0.0, flap.motor_off_since + MOTOR_PAUSE - self._now)
+        self._begin_attempt(flap_id, direction, 1, pause)
 
     def _begin_attempt(
         self, flap_id: int, direction: Direction, attempt: int, delay: float
@@ -420,16 +423,25 @@ class Device:
                 if physical.closed_sensor
                 else elapsed >= limit
             )
-        if arrived:
+        if arrived and flap.moving == "close" and physical.at_open_sensor:
+            # No new attempt: that could wind the rope up the wrong way.
+            self._fail(flap_id, "close_timeout")
+        elif arrived:
             self._arrive(flap_id)
         elif elapsed >= limit:
             self._retry_or_fail(flap_id)
+
+    def _motor_off(self, flap_id: int) -> None:
+        physical = self.hardware.flaps[flap_id]
+        if physical.motor is not None:
+            physical.motor = None
+            self.flaps[flap_id].motor_off_since = self._now
 
     def _arrive(self, flap_id: int) -> None:
         flap = self.flaps[flap_id]
         direction = flap.moving
         assert direction is not None
-        self.hardware.flaps[flap_id].motor = None
+        self._motor_off(flap_id)
         flap.moving = None
         flap.state = "open" if direction == "open" else "closed"
         assumed = (
@@ -484,7 +496,7 @@ class Device:
     def _stop_motor(self, flap_id: int) -> bool:
         """Stop the motor and return if it was moving."""
         flap = self.flaps[flap_id]
-        self.hardware.flaps[flap_id].motor = None
+        self._motor_off(flap_id)
         if flap.moving is None:
             return False
         flap.moving = None
@@ -631,6 +643,8 @@ class Device:
 
     def handle_message(self, topic: str, payload: bytes, *, retained: bool) -> None:
         """Handle a message on a topic below voederbak/<id>/."""
+        if self.restart_requested:
+            return
         if topic == "config/set":
             self._handle_config(_parse(payload))
         elif topic == "command" and not retained:
