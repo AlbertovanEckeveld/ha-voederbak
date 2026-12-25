@@ -1,0 +1,79 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "This feeder is already configured",
+      "already_in_progress": "This feeder is already being configured",
+      "discovery_only": "Feeders are discovered automatically. Connect the feeder to the same MQTT broker as Home Assistant.",
+      "invalid_discovery_info": "The feeder sent an invalid introduction",
+      "unsupported_protocol": "The firmware uses a protocol version this integration does not support"
+    },
+    "flow_title": "{name}",
+    "step": {
+      "confirm": {
+        "title": "Feeder found",
+        "description": "Do you want to add {name} ({model})?"
+      }
+    }
+  },
+  "entity": {
+    "cover": {
+      "flap": {
+        "name": "Flap {number}",
+        "state_attributes": {
+          "fault": {
+            "name": "Fault",
+            "state": {
+              "open_timeout": "Did not open",
+              "close_timeout": "Did not close",
+              "sensor_conflict": "Sensors contradict each other",
+              "unknown": "Unknown fault"
+            }
+          },
+          "position_source": {
+            "name": "Position",
+            "state": {
+              "confirmed": "Confirmed by sensor",
+              "assumed": "Assumed",
+              "none": "Unknown"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "mqtt_unavailable": {
+      "message": "MQTT is not available"
+    },
+    "not_found": {
+      "message": "The feeder is not known to the MQTT broker"
+    },
+    "unsupported_protocol": {
+      "message": "The firmware uses a protocol version this integration does not support"
+    },
+    "no_answer": {
+      "message": "The feeder did not answer. Check the flap before trying again."
+    },
+    "rejected_busy": {
+      "message": "Refused: a motor is running"
+    },
+    "rejected_emergency_stop": {
+      "message": "Refused: the emergency stop is active or not yet reset"
+    },
+    "rejected_expired": {
+      "message": "Refused: the command expired. Check that the clocks of Home Assistant and the feeder are right."
+    },
+    "rejected_fault": {
+      "message": "Refused: the flap has a fault"
+    },
+    "rejected_invalid": {
+      "message": "Refused: the feeder did not understand the command"
+    },
+    "rejected_no_time": {
+      "message": "Refused: the feeder does not know the time yet"
+    },
+    "rejected_unknown": {
+      "message": "Refused by the feeder for an unknown reason"
+    }
+  }
+}

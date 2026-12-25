@@ -1,0 +1,79 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Deze voederbak is al ingesteld",
+      "already_in_progress": "Deze voederbak wordt al ingesteld",
+      "discovery_only": "Voederbakken worden vanzelf gevonden. Verbind de voederbak met dezelfde MQTT-broker als Home Assistant.",
+      "invalid_discovery_info": "De voederbak stuurde ongeldige gegevens",
+      "unsupported_protocol": "De firmware gebruikt een protocolversie die deze integratie niet ondersteunt"
+    },
+    "flow_title": "{name}",
+    "step": {
+      "confirm": {
+        "title": "Voederbak gevonden",
+        "description": "Wil je {name} ({model}) toevoegen?"
+      }
+    }
+  },
+  "entity": {
+    "cover": {
+      "flap": {
+        "name": "Klep {number}",
+        "state_attributes": {
+          "fault": {
+            "name": "Storing",
+            "state": {
+              "open_timeout": "Gaat niet open",
+              "close_timeout": "Gaat niet dicht",
+              "sensor_conflict": "Sensoren spreken elkaar tegen",
+              "unknown": "Onbekende storing"
+            }
+          },
+          "position_source": {
+            "name": "Positie",
+            "state": {
+              "confirmed": "Bevestigd door sensor",
+              "assumed": "Aangenomen",
+              "none": "Onbekend"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "mqtt_unavailable": {
+      "message": "MQTT is niet beschikbaar"
+    },
+    "not_found": {
+      "message": "De voederbak is niet bekend bij de MQTT-broker"
+    },
+    "unsupported_protocol": {
+      "message": "De firmware gebruikt een protocolversie die deze integratie niet ondersteunt"
+    },
+    "no_answer": {
+      "message": "De voederbak antwoordde niet. Controleer de klep voordat je het opnieuw probeert."
+    },
+    "rejected_busy": {
+      "message": "Geweigerd: er draait een motor"
+    },
+    "rejected_emergency_stop": {
+      "message": "Geweigerd: de noodstop is actief of nog niet opgeheven"
+    },
+    "rejected_expired": {
+      "message": "Geweigerd: de opdracht is verlopen. Controleer of de klok van Home Assistant en de voederbak goed staat."
+    },
+    "rejected_fault": {
+      "message": "Geweigerd: de klep heeft een storing"
+    },
+    "rejected_invalid": {
+      "message": "Geweigerd: de voederbak begreep de opdracht niet"
+    },
+    "rejected_no_time": {
+      "message": "Geweigerd: de voederbak weet nog niet hoe laat het is"
+    },
+    "rejected_unknown": {
+      "message": "Geweigerd door de voederbak om een onbekende reden"
+    }
+  }
+}

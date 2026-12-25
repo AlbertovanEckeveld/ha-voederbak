@@ -1,5 +1,6 @@
 """Run the simulator against a real Mosquitto with the documented ACL."""
 
+import asyncio
 from collections.abc import Callable, Iterator
 import json
 import os
@@ -12,14 +13,19 @@ import sys
 import threading
 import time
 
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
 import paho.mqtt.client as mqtt
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 ROOT = Path(__file__).parent.parent
 DEVICE_ID = "0251a0000001"
 PASSWORD = "test-only"
+FLAP = "cover.voederbak_0001_flap_1"
 
 pytestmark = [
+    pytest.mark.usefixtures("socket_enabled"),
     pytest.mark.broker,
     pytest.mark.skipif(shutil.which("docker") is None, reason="needs Docker"),
 ]
@@ -112,7 +118,7 @@ class Client:
 
 
 @pytest.fixture
-def home_assistant(broker: int) -> Iterator[Client]:
+def home_assistant(socket_enabled: None, broker: int) -> Iterator[Client]:
     """Return a connected client."""
     client = Client(broker)
     yield client
@@ -243,3 +249,57 @@ def test_unreachable_broker_is_reported(tmp_path: Path) -> None:
         time.sleep(3)
         output, _ = process.communicate("quit\n", timeout=10)
     assert output.count("Geen verbinding met localhost") == 1
+
+
+async def test_integration(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    mock_hass_config: None,
+    broker: int,
+    simulator: Callable[[str], None],
+) -> None:
+    """Home Assistant finds the simulator, opens a flap and sees it disappear."""
+
+    async def wait_for(condition: Callable[[], object], timeout: float) -> None:
+        async with asyncio.timeout(timeout):
+            while not condition():
+                await asyncio.sleep(0.1)
+
+    def flap_is(state: str) -> bool:
+        entity = hass.states.get(FLAP)
+        return entity is not None and entity.state == state
+
+    entry = MockConfigEntry(
+        domain="mqtt",
+        version=2,
+        data={
+            "broker": "127.0.0.1",
+            "port": broker,
+            "username": "homeassistant",
+            "password": PASSWORD,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    flows = hass.config_entries.flow
+    await wait_for(lambda: flows.async_progress_by_handler("voederbak"), 15)
+    [flow] = flows.async_progress_by_handler("voederbak")
+    result = await flows.async_configure(flow["flow_id"], {})
+    feeder = result["result"]
+    assert feeder.state is ConfigEntryState.LOADED
+
+    await wait_for(lambda: flap_is("closed"), 40)
+    await hass.services.async_call(
+        "cover", "open_cover", {"entity_id": FLAP}, blocking=True
+    )
+    await wait_for(lambda: flap_is("opening"), 5)
+    await wait_for(lambda: flap_is("open"), 30)
+    assert hass.states.get(FLAP).attributes["position_source"] == "confirmed"
+
+    simulator("offline")
+    await wait_for(lambda: flap_is("unavailable"), 13)
+    simulator("online")
+    await wait_for(lambda: flap_is("open"), 10)
+
+    assert await hass.config_entries.async_unload(feeder.entry_id)
+    assert await hass.config_entries.async_unload(entry.entry_id)
