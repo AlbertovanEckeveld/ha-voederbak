@@ -203,10 +203,17 @@ class Feeder:
             listener(event)
         self._confirm_events()
 
-    @staticmethod
-    def is_delayed(event: Event) -> bool:
+    def is_older_than_entry(self, event: Event) -> bool:
+        """Return whether the event happened before the feeder was added."""
+        return event.ts is not None and event.ts < self._entry.created_at.timestamp()
+
+    def is_delayed(self, event: Event) -> bool:
         """Return whether the event happened while the connection was lost."""
-        return event.ts is not None and time.time() - event.ts > DELAYED_AFTER
+        return (
+            event.ts is not None
+            and time.time() - event.ts > DELAYED_AFTER
+            and not self.is_older_than_entry(event)
+        )
 
     @callback
     def _follow_moves(self, event: Event) -> None:

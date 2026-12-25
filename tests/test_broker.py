@@ -1,7 +1,8 @@
 """Run the simulator against a real Mosquitto with the documented ACL."""
 
 import asyncio
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -14,10 +15,18 @@ import threading
 import time
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.helpers.event import async_track_state_change_event
 import paho.mqtt.client as mqtt
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from simulator.schedule import TIMEZONE
 
 ROOT = Path(__file__).parent.parent
 DEVICE_ID = "0251a0000001"
@@ -251,25 +260,23 @@ def test_unreachable_broker_is_reported(tmp_path: Path) -> None:
     assert output.count("Geen verbinding met localhost") == 1
 
 
-async def test_integration(
+async def wait_for(condition: Callable[[], object], timeout: float) -> None:
+    """Wait in real time until the condition is true."""
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.1)
+
+
+@pytest.fixture
+async def added_feeder(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     mock_hass_config: None,
     hass_storage: dict,
     broker: int,
     simulator: Callable[[str], None],
-) -> None:
-    """Home Assistant finds the simulator, opens a flap and sees it disappear."""
-
-    async def wait_for(condition: Callable[[], object], timeout: float) -> None:
-        async with asyncio.timeout(timeout):
-            while not condition():
-                await asyncio.sleep(0.1)
-
-    def flap_is(state: str) -> bool:
-        entity = hass.states.get(FLAP)
-        return entity is not None and entity.state == state
-
+) -> AsyncIterator[None]:
+    """Add the simulator to Home Assistant through discovery."""
     entry = MockConfigEntry(
         domain="mqtt",
         version=2,
@@ -288,6 +295,19 @@ async def test_integration(
     result = await flows.async_configure(flow["flow_id"], {})
     feeder = result["result"]
     assert feeder.state is ConfigEntryState.LOADED
+    yield
+    assert await hass.config_entries.async_unload(feeder.entry_id)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_integration(
+    hass: HomeAssistant, added_feeder: None, simulator: Callable[[str], None]
+) -> None:
+    """Home Assistant opens a flap and sees the feeder disappear and return."""
+
+    def flap_is(state: str) -> bool:
+        entity = hass.states.get(FLAP)
+        return entity is not None and entity.state == state
 
     await wait_for(lambda: flap_is("closed"), 40)
     await hass.services.async_call(
@@ -316,5 +336,32 @@ async def test_integration(
     await wait_for(lambda: flap_is("open"), 10)
     await wait_for(lambda: last_event() == "emergency_stop_pressed", 5)
 
-    assert await hass.config_entries.async_unload(feeder.entry_id)
-    assert await hass.config_entries.async_unload(entry.entry_id)
+
+async def test_home_assistant_starts_feeding(
+    hass: HomeAssistant, added_feeder: None
+) -> None:
+    """A feeding in the next minute is started by Home Assistant, on time."""
+    seen: list[dict] = []
+
+    @callback
+    def collect(event: Event[EventStateChangedData]) -> None:
+        if event.data["new_state"]:
+            seen.append(dict(event.data["new_state"].attributes))
+
+    async_track_state_change_event(hass, "event.voederbak_0001_activity", collect)
+    times = "text.voederbak_0001_feeding_times"
+    await wait_for(lambda: hass.states.get(times).state != "unavailable", 10)
+    # Leave a few seconds to send the schedule.
+    start = datetime.now(TIMEZONE) + timedelta(seconds=65)
+    start = start.replace(second=0, microsecond=0)
+    await hass.services.async_call(
+        "text",
+        "set_value",
+        {"entity_id": times, "value": f"{start:%H:%M}"},
+        blocking=True,
+    )
+    await wait_for(lambda: any(e["event_type"] == "opening" for e in seen), 80)
+    [opening, *_] = [event for event in seen if event["event_type"] == "opening"]
+    assert opening["source"] == "command"
+    happened_at = datetime.fromisoformat(opening["happened_at"])
+    assert 0 <= (happened_at - start).total_seconds() <= 3

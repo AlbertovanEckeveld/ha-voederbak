@@ -11,21 +11,30 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components import mqtt
+from homeassistant.components.persistent_notification import (
+    _async_get_or_create_notifications,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util import dt as dt_util
 from jsonschema import Draft202012Validator
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
+    async_fire_time_changed,
+    async_mock_service,
 )
 
 from custom_components.voederbak.const import DOMAIN
+from custom_components.voederbak.notifier import UNEXPECTED_RESTARTS
+from custom_components.voederbak.protocol import Action, Fault
 from simulator.device import Device
 from simulator.hardware import Flash, Hardware
 
@@ -109,6 +118,24 @@ class Bridge:
             self.now += 0.5
             self.device.tick(self.now, clock_synced=True)
         self.freezer.move_to(datetime.fromtimestamp(self.now, UTC))
+        await self.hass.async_block_till_done()
+
+    async def live(self, seconds: float) -> None:
+        """Let time pass for the feeder and for Home Assistant."""
+        for _ in range(round(seconds)):
+            await self.run(1)
+            async_fire_time_changed(self.hass)
+            await self.hass.async_block_till_done()
+
+    async def disconnect(self) -> None:
+        """Lose the connection; the broker sends the last will."""
+        self.device.on_disconnect()
+        self.publish("availability", "offline")
+        await self.hass.async_block_till_done()
+
+    async def reconnect(self) -> None:
+        """Restore the connection."""
+        self.device.on_connect()
         await self.hass.async_block_till_done()
 
 
@@ -537,7 +564,8 @@ async def test_feeding_history(
     assert _types(history) == FEEDING
     # Home Assistant runs in the time zone of the test setup.
     happened_at = datetime.fromisoformat(history[0][1]["happened_at"])
-    assert happened_at == datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
+    # The clock of Home Assistant stood still, so the feeder took over.
+    assert happened_at == datetime(2026, 12, 28, 9, 0, 30, tzinfo=UTC)
     assert history[0][1]["source"] == "schedule"
     assert history[0][1]["flap"] == 1
     assert hass.states.get("sensor.voederbak_0001_last_feeding").state == (
@@ -667,3 +695,231 @@ async def test_removed_feeder_is_forgotten(
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert key not in hass_storage
+
+
+FIRST_OPENED = "sensor.voederbak_0001_first_opened_without_connection"
+FIRST_CLOSED = "sensor.voederbak_0001_first_closed_without_connection"
+
+
+def _messages(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
+    """Return the messages in Home Assistant by their short name."""
+    prefix = f"{DOMAIN}_{DEVICE_ID}_"
+    return {
+        key.removeprefix(prefix): message
+        for key, message in _async_get_or_create_notifications(hass).items()
+    }
+
+
+async def test_home_assistant_starts_feeding(
+    hass: HomeAssistant, history: list[Any], feeder: Bridge
+) -> None:
+    """With a connection Home Assistant starts each feeding, exactly once."""
+    history.clear()
+    await feeder.run(59 * 60)
+    await feeder.live(120)
+    openings = [data for event, data in history if event == "opening"]
+    assert [data["source"] for data in openings] == ["command", "command"]
+    assert [(c["action"], c["flap"], c["feeding"]) for c in feeder.commands] == [
+        ("feed", None, int(datetime(2026, 12, 28, 9, 0, tzinfo=UTC).timestamp()))
+    ]
+
+
+async def test_feeder_clock_ahead(hass: HomeAssistant, feeder: Bridge) -> None:
+    """A feeder that is a bit ahead still gets its order."""
+    feeding = int(feeder.now) + 5
+    state = json.loads(feeder.retained[f"{BASE}/state"])
+    feeder.publish("state", json.dumps(state | {"next_feeding": feeding}))
+    feeder.publish("state", json.dumps(state | {"next_feeding": feeding + 10800}))
+    await hass.async_block_till_done()
+    assert [command["feeding"] for command in feeder.commands] == [feeding]
+
+
+async def test_changed_schedule_is_not_ordered(
+    hass: HomeAssistant, feeder: Bridge
+) -> None:
+    """A feeding that was removed or switched off is not started."""
+    await _set(hass, TIMES, "12:00")
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": SCHEDULE}, blocking=True
+    )
+    await feeder.run(59 * 60)
+    await feeder.live(90)
+    assert feeder.commands == []
+
+
+async def test_connection_lost_during_feeding(
+    hass: HomeAssistant, history: list[Any], feeder: Bridge
+) -> None:
+    """The feeder feeds alone, and afterwards the user sees when."""
+    await feeder.run(50 * 60)
+    history.clear()
+    await feeder.disconnect()
+    assert hass.states.get("binary_sensor.voederbak_0001_connectivity").state == "off"
+    await feeder.live(50)
+    assert "offline" not in _messages(hass)
+    await feeder.live(15)
+    assert "offline" in _messages(hass)
+    await feeder.run(4 * 60 * 60)
+    assert feeder.commands == []
+
+    await feeder.reconnect()
+    assert "offline" not in _messages(hass)
+    await feeder.live(12)
+    openings = [data for event, data in history if event == "opening"]
+    assert [data["source"] for data in openings] == ["schedule"] * 4
+    assert all(data["delayed"] for data in openings)
+    # The first of two feedings, not the last.
+    opened = datetime.fromisoformat(hass.states.get(FIRST_OPENED).state)
+    closed = datetime.fromisoformat(hass.states.get(FIRST_CLOSED).state)
+    assert (opened.hour, opened.minute) == (9, 0)
+    assert (closed.hour, closed.minute) == (9, 15)
+    message = _messages(hass)["summary"]["message"]
+    assert dt_util.as_local(opened).strftime("%d-%m %H:%M") in message
+
+    # Both survive a restart and a next, quiet loss of connection.
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await feeder.disconnect()
+    await feeder.live(65)
+    await feeder.reconnect()
+    await feeder.live(12)
+    assert "did not open" in _messages(hass)["summary"]["message"]
+    assert datetime.fromisoformat(hass.states.get(FIRST_OPENED).state) == opened
+
+
+async def test_short_loss_is_not_reported(hass: HomeAssistant, feeder: Bridge) -> None:
+    """A restart of the feeder gives no message."""
+    await feeder.disconnect()
+    await feeder.live(30)
+    await feeder.reconnect()
+    await feeder.live(70)
+    assert _messages(hass) == {}
+
+
+async def test_fault_message(hass: HomeAssistant, feeder: Bridge) -> None:
+    """A fault is reported once, also on the phone, until it is solved."""
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"notify": ["notify.phone"]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    pushed = async_mock_service(hass, "notify", "send_message")
+
+    feeder.hardware.flaps[1].jammed = True
+    await _call(hass, "open_cover", FLAP_1)
+    await feeder.run(180)
+    await feeder.run(180)
+    assert hass.states.get("binary_sensor.voederbak_0001_fault_flap_1").state == "on"
+    assert hass.states.get("binary_sensor.voederbak_0001_fault_flap_2").state == "off"
+    message = _messages(hass)["fault_1"]
+    assert message["title"] == "Voederbak 0001: flap does not open"
+    assert "Flap 1" in message["message"]
+    assert [call.data["entity_id"] for call in pushed] == ["notify.phone"]
+
+    feeder.hardware.flaps[1].jammed = False
+    await feeder.hass.config_entries.async_get_entry(
+        entry.entry_id
+    ).runtime_data.async_command(Action.RESET_FAULT)
+    await feeder.run(1)
+    assert "fault_1" not in _messages(hass)
+
+
+async def test_emergency_stop_blocks_feeding(
+    hass: HomeAssistant, feeder: Bridge
+) -> None:
+    """The user hears about the stop, the feeding that waits and the missed one."""
+    feeder.hardware.emergency_stop_pressed = True
+    await feeder.run(59 * 60)
+    assert hass.states.get("binary_sensor.voederbak_0001_emergency_stop").state == "on"
+    assert "emergency_stop" in _messages(hass)
+    await feeder.live(60)
+    assert "feeding" not in _messages(hass)
+    await feeder.live(305)
+    assert "has not started" in _messages(hass)["feeding"]["message"]
+    await feeder.run(15 * 60)
+    assert "emergency stop was active" in _messages(hass)["feeding"]["message"]
+
+
+async def test_clock_message(hass: HomeAssistant, feeder: Bridge) -> None:
+    """A feeder without the time is reported after a while."""
+    state = json.loads(feeder.retained[f"{BASE}/state"]) | {"time_synced": False}
+    feeder.publish("state", json.dumps(state))
+    await hass.async_block_till_done()
+    assert _messages(hass) == {}
+    feeder.freezer.tick(121)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert "clock" in _messages(hass)
+
+
+async def test_unexpected_restart(hass: HomeAssistant, feeder: Bridge) -> None:
+    """A crash of the feeder is reported, a normal start is not."""
+    assert _messages(hass) == {}
+    seq = feeder.acks[-1]["seq"] + 1
+    event = _event(feeder, seq, type="boot", reason="watchdog")
+    feeder.publish("event", event, retain=False)
+    await hass.async_block_till_done()
+    assert "restart" in _messages(hass)
+
+
+async def test_events_before_adding_give_no_message(
+    hass: HomeAssistant, bridge: Bridge
+) -> None:
+    """Old problems are in the history, but are not news."""
+    bridge.hardware.emergency_stop_pressed = True
+    await bridge.run(90 * 60)
+    bridge.hardware.emergency_stop_pressed = False
+    bridge.device.on_connect()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    [flow] = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    await bridge.live(15)
+    assert set(_messages(hass)) == {"emergency_stop"}
+    assert hass.states.get(FIRST_CLOSED).state == "unknown"
+
+
+async def test_buttons(
+    hass: HomeAssistant, feeder: Bridge, entity_registry: er.EntityRegistry
+) -> None:
+    """Restarting works at once; resetting must be enabled by the user."""
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.voederbak_0001_restart"}, blocking=True
+    )
+    assert feeder.device.restart_requested
+    entity_id = entity_registry.async_get_entity_id(
+        "button", DOMAIN, f"{DEVICE_ID}_reset_fault"
+    )
+    assert entity_registry.async_get(entity_id).disabled
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    feeder.publish("availability", "online")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id}, blocking=True
+    )
+    assert [(c["action"], c["flap"]) for c in feeder.commands] == [
+        ("reboot", None),
+        ("reset_fault", None),
+    ]
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_messages_have_text(language: str) -> None:
+    """Every message that can be sent exists, with a title."""
+    path = ROOT / f"custom_components/voederbak/translations/{language}.json"
+    texts = json.loads(path.read_text())["common"]
+    names = {"offline", "back", "back_moved", "emergency_stop", "clock", "missed"}
+    names |= {"late", *(f"restart_{reason}" for reason in UNEXPECTED_RESTARTS)}
+    names |= {f"fault_{fault}" for fault in Fault}
+    for name in names:
+        assert texts[f"{name}_title"]
+        assert texts[f"{name}_message"]
+    schema = json.loads((ROOT / "protocol/v1/schemas/event.schema.json").read_text())
+    [missed] = [
+        rule["then"]["properties"]["reason"]["enum"]
+        for rule in schema["allOf"]
+        if rule["if"]["properties"]["type"].get("const") == "feeding_missed"
+    ]
+    assert {f"reason_{reason}" for reason in missed} <= set(texts)

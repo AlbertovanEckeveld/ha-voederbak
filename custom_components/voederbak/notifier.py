@@ -162,6 +162,8 @@ class Notifier:
 
     @callback
     def _on_event(self, event: Event) -> None:
+        if self._feeder.is_older_than_entry(event):
+            return
         if event.type is EventType.FEEDING_MISSED:
             reason = event.details.get("reason")
             self._send(
