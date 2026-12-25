@@ -29,7 +29,7 @@ def _time(timestamp: int | None) -> datetime | None:
 class VoederbakSensorDescription(SensorEntityDescription):
     """A sensor with its value in the status."""
 
-    value: Callable[[State], datetime | str | None]
+    value: Callable[[Feeder, State], datetime | str | None]
 
 
 SENSORS = (
@@ -37,20 +37,32 @@ SENSORS = (
         key="next_feeding",
         translation_key="next_feeding",
         device_class=SensorDeviceClass.TIMESTAMP,
-        value=lambda state: _time(state.next_feeding),
+        value=lambda _, state: _time(state.next_feeding),
     ),
     VoederbakSensorDescription(
         key="last_feeding",
         translation_key="last_feeding",
         device_class=SensorDeviceClass.TIMESTAMP,
-        value=lambda state: _time(state.last_feeding),
+        value=lambda _, state: _time(state.last_feeding),
     ),
     VoederbakSensorDescription(
         key="last_result",
         translation_key="last_result",
         device_class=SensorDeviceClass.ENUM,
         options=list(FeedingResult),
-        value=lambda state: state.last_result,
+        value=lambda _, state: state.last_result,
+    ),
+    VoederbakSensorDescription(
+        key="first_opened_offline",
+        translation_key="first_opened_offline",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value=lambda feeder, _: _time(feeder.first_opened),
+    ),
+    VoederbakSensorDescription(
+        key="first_closed_offline",
+        translation_key="first_closed_offline",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value=lambda feeder, _: _time(feeder.first_closed),
     ),
 )
 
@@ -81,4 +93,6 @@ class VoederbakSensor(VoederbakEntity, SensorEntity):
     def native_value(self) -> datetime | str | None:
         """Return the value, or None if there is none."""
         state = self.feeder.state
-        return None if state is None else self.entity_description.value(state)
+        if state is None:
+            return None
+        return self.entity_description.value(self.feeder, state)

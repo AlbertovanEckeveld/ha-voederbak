@@ -222,6 +222,7 @@ def test_missed_feeding_when_all_flaps_failed(feeder: Feeder) -> None:
 def test_emergency_stop(feeder: Feeder) -> None:
     """The emergency stop latches until it is released and reset."""
     feeder.run_until("10:00")
+    feeder.command("feed", feeding=int(feeder.now))
     feeder.run(5)
     feeder.hardware.emergency_stop_pressed = True
     feeder.run(2)
@@ -398,6 +399,7 @@ def test_restart_does_not_move_closed_flaps(feeder: Feeder) -> None:
 def test_power_loss_while_moving(feeder: Feeder) -> None:
     """After losing power halfway, the feeding continues."""
     feeder.run_until("10:00")
+    feeder.command("feed", feeding=int(feeder.now))
     feeder.run(5)
     feeder.now += 60
     feeder.boot()
@@ -576,3 +578,55 @@ def test_first_ack_after_connecting_resends() -> None:
     feeder.messages.clear()
     feeder.acknowledge(seen + 1)
     assert not [topic for topic, _, _ in feeder.messages if topic == "event"]
+
+
+def _openings(feeder: Feeder) -> list[tuple[str, float]]:
+    """Return source and delay in seconds of the openings at 10:00."""
+    start = local("2026-12-28 10:00")
+    unique = {event["seq"]: event for event in feeder.of("event")}
+    return [
+        (event["source"], event["ts"] - start)
+        for event in unique.values()
+        if event["type"] == "opening" and event["attempt"] == 1
+    ]
+
+
+def test_home_assistant_starts_feeding(feeder: Feeder) -> None:
+    """An early command waits for the moment and starts the feeding once."""
+    start = int(local("2026-12-28 10:00"))
+    feeder.run(start - 10 - feeder.now)
+    assert feeder.command("feed", feeding=start)["status"] == "accepted"
+    feeder.run(5)
+    assert feeder.flap_states() == ["closed", "closed"]
+    feeder.run(60)
+    assert _openings(feeder) == [("command", 0), ("command", 0)]
+    assert feeder.command("feed", feeding=start)["status"] == "accepted"
+    feeder.run_until("10:20")
+    assert len(_openings(feeder)) == 2
+    assert feeder.flap_states() == ["closed", "closed"]
+    assert feeder.state["last_feeding"] == {"ts": start, "result": "confirmed"}
+
+
+def test_feeder_takes_over_when_home_assistant_is_silent(feeder: Feeder) -> None:
+    """A connected feeder waits, but the animals are always fed."""
+    feeder.run_until("10:01")
+    assert _openings(feeder) == [("schedule", 30), ("schedule", 30)]
+    feeder.run_until("10:15:05")
+    assert feeder.flap_states() == ["closing", "closing"]
+
+
+def test_feeder_takes_over_without_connection(feeder: Feeder) -> None:
+    """Without a connection the feeding starts on time."""
+    feeder.device.on_disconnect()
+    feeder.run_until("10:01")
+    feeder.device.on_connect()
+    feeder.acknowledge(0)
+    assert _openings(feeder) == [("schedule", 0), ("schedule", 0)]
+
+
+@pytest.mark.parametrize("moment", ["09:00", "10:01", "14:00"])
+def test_unknown_feeding(feeder: Feeder, moment: str) -> None:
+    """Only a feeding of the schedule that is due can be started."""
+    feeder.run_until("09:59:50")
+    feeding = int(local(f"2026-12-28 {moment}"))
+    assert feeder.command("feed", feeding=feeding)["reason"] == "unknown_feeding"

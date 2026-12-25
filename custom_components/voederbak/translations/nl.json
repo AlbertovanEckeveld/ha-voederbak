@@ -102,6 +102,9 @@
           },
           "revision": {
             "name": "Instellingenversie"
+          },
+          "delayed": {
+            "name": "Zonder verbinding"
           }
         }
       }
@@ -121,6 +124,28 @@
           "failed": "Mislukt",
           "missed": "Gemist"
         }
+      },
+      "first_opened_offline": {
+        "name": "Eerste keer open zonder verbinding"
+      },
+      "first_closed_offline": {
+        "name": "Eerste keer dicht zonder verbinding"
+      }
+    },
+    "binary_sensor": {
+      "emergency_stop": {
+        "name": "Noodstop"
+      },
+      "clock": {
+        "name": "Klok"
+      },
+      "fault": {
+        "name": "Storing klep {number}"
+      }
+    },
+    "button": {
+      "reset_fault": {
+        "name": "Storing opheffen (kleppen kunnen bewegen!)"
       }
     }
   },
@@ -181,6 +206,56 @@
     },
     "feeding_count": {
       "message": "Vul 1 tot {max} voermomenten in. Zet het voerschema uit om te stoppen met voeren."
+    },
+    "rejected_unknown_feeding": {
+      "message": "Geweigerd: dit voermoment staat niet in het schema"
+    }
+  },
+  "common": {
+    "never": "niet",
+    "offline_title": "verbinding kwijt",
+    "offline_message": "Home Assistant kan de voederbak niet bereiken. Heeft hij stroom, dan voert hij zelf door met de laatste instellingen. Achteraf hoor je wanneer hij open en dicht ging.",
+    "back_title": "verbinding hersteld",
+    "back_message": "De kleppen zijn zonder verbinding niet open of dicht gegaan.",
+    "back_moved_title": "verbinding hersteld",
+    "back_moved_message": "Zonder verbinding ging de voederbak voor het eerst open: {opened}. Voor het eerst dicht: {closed}. Bij Activiteit staat alles wat er gebeurde.",
+    "emergency_stop_title": "noodstop",
+    "emergency_stop_message": "De noodstop is actief. De voederbak voert niet tot die is losgelaten en de storing is opgeheven.",
+    "clock_title": "klok niet gelijk",
+    "clock_message": "De voederbak weet niet hoe laat het is en voert daarom niet. Controleer zijn netwerk of tijdserver.",
+    "fault_open_timeout_title": "klep gaat niet open",
+    "fault_open_timeout_message": "Klep {flap} ging na meerdere pogingen niet open en is geblokkeerd.",
+    "fault_close_timeout_title": "klep gaat niet dicht",
+    "fault_close_timeout_message": "Klep {flap} ging na meerdere pogingen niet dicht en is geblokkeerd.",
+    "fault_sensor_conflict_title": "sensorstoring",
+    "fault_sensor_conflict_message": "De sensoren van klep {flap} melden tegelijk open en dicht. De klep is geblokkeerd.",
+    "fault_unknown_title": "storing",
+    "fault_unknown_message": "Klep {flap} heeft een onbekende storing en is geblokkeerd.",
+    "missed_title": "voerbeurt gemist",
+    "missed_message": "Een voerbeurt is niet doorgegaan. Reden: {reason}.",
+    "late_title": "voerbeurt niet gestart",
+    "late_message": "De voerbeurt van {time} is na 5 minuten nog niet gestart. Controleer de voederbak.",
+    "restart_watchdog_title": "onverwacht herstart",
+    "restart_watchdog_message": "De voederbak liep vast en heeft zichzelf herstart.",
+    "restart_brownout_title": "onverwacht herstart",
+    "restart_brownout_message": "De voederbak is herstart doordat de spanning wegviel. Controleer de voeding.",
+    "reason_no_time": "de klok stond niet gelijk",
+    "reason_emergency_stop": "de noodstop was actief",
+    "reason_fault": "alle kleppen hadden een storing",
+    "reason_power_loss": "de voederbak had geen stroom"
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Meldingen",
+        "description": "Problemen verschijnen altijd in Home Assistant. Kies welke apparaten ook een bericht krijgen.",
+        "data": {
+          "notify": "Sturen naar"
+        },
+        "data_description": {
+          "notify": "Bijvoorbeeld telefoons met de Home Assistant-app"
+        }
+      }
     }
   }
 }

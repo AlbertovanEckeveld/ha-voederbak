@@ -2,3 +2,5 @@
 
 DOMAIN = "voederbak"
 MANUFACTURER = "Voederbak"
+
+CONF_NOTIFY = "notify"

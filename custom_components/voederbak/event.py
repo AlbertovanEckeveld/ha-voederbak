@@ -53,5 +53,12 @@ class Activity(VoederbakEntity, EventEntity):
             if event.ts is None
             else dt_util.as_local(dt_util.utc_from_timestamp(event.ts)).isoformat()
         )
-        self._trigger_event(event.type, {"happened_at": happened_at, **event.details})
+        self._trigger_event(
+            event.type,
+            {
+                "happened_at": happened_at,
+                "delayed": self.feeder.is_delayed(event),
+                **event.details,
+            },
+        )
         self.async_write_ha_state()

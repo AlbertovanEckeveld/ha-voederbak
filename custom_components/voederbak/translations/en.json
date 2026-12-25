@@ -102,6 +102,9 @@
           },
           "revision": {
             "name": "Settings revision"
+          },
+          "delayed": {
+            "name": "Without connection"
           }
         }
       }
@@ -121,6 +124,28 @@
           "failed": "Failed",
           "missed": "Missed"
         }
+      },
+      "first_opened_offline": {
+        "name": "First opened without connection"
+      },
+      "first_closed_offline": {
+        "name": "First closed without connection"
+      }
+    },
+    "binary_sensor": {
+      "emergency_stop": {
+        "name": "Emergency stop"
+      },
+      "clock": {
+        "name": "Clock"
+      },
+      "fault": {
+        "name": "Fault flap {number}"
+      }
+    },
+    "button": {
+      "reset_fault": {
+        "name": "Reset fault (flaps can move!)"
       }
     }
   },
@@ -181,6 +206,56 @@
     },
     "feeding_count": {
       "message": "Enter 1 to {max} feeding times. Turn off the feeding schedule to stop feeding."
+    },
+    "rejected_unknown_feeding": {
+      "message": "Refused: this feeding is not in the schedule"
+    }
+  },
+  "common": {
+    "never": "not",
+    "offline_title": "connection lost",
+    "offline_message": "Home Assistant cannot reach the feeder. If it has power, it feeds by itself with the last settings. You will hear afterwards when it opened and closed.",
+    "back_title": "connection restored",
+    "back_message": "The flaps did not open or close without the connection.",
+    "back_moved_title": "connection restored",
+    "back_moved_message": "Without the connection the feeder first opened: {opened}. First closed: {closed}. See Activity for everything that happened.",
+    "emergency_stop_title": "emergency stop",
+    "emergency_stop_message": "The emergency stop is active. The feeder does not feed until it is released and the fault is reset.",
+    "clock_title": "clock not set",
+    "clock_message": "The feeder does not know the time and therefore does not feed. Check its internet connection or time server.",
+    "fault_open_timeout_title": "flap does not open",
+    "fault_open_timeout_message": "Flap {flap} did not open after several attempts and is blocked.",
+    "fault_close_timeout_title": "flap does not close",
+    "fault_close_timeout_message": "Flap {flap} did not close after several attempts and is blocked.",
+    "fault_sensor_conflict_title": "sensor fault",
+    "fault_sensor_conflict_message": "The sensors of flap {flap} say it is open and closed at the same time. The flap is blocked.",
+    "fault_unknown_title": "fault",
+    "fault_unknown_message": "Flap {flap} has an unknown fault and is blocked.",
+    "missed_title": "feeding missed",
+    "missed_message": "A feeding did not take place. Reason: {reason}.",
+    "late_title": "feeding not started",
+    "late_message": "The feeding of {time} has not started after 5 minutes. Check the feeder.",
+    "restart_watchdog_title": "unexpected restart",
+    "restart_watchdog_message": "The feeder got stuck and restarted itself.",
+    "restart_brownout_title": "unexpected restart",
+    "restart_brownout_message": "The feeder restarted because its voltage dropped. Check the power supply.",
+    "reason_no_time": "the clock was not set",
+    "reason_emergency_stop": "the emergency stop was active",
+    "reason_fault": "all flaps had a fault",
+    "reason_power_loss": "the feeder had no power"
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Messages",
+        "description": "Problems always appear in Home Assistant. Choose which devices also get a message.",
+        "data": {
+          "notify": "Send to"
+        },
+        "data_description": {
+          "notify": "For example phones with the Home Assistant app"
+        }
+      }
     }
   }
 }

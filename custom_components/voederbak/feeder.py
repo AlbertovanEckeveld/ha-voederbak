@@ -30,6 +30,7 @@ from .protocol import (
     Action,
     CommandResult,
     Event,
+    EventType,
     Flap,
     Info,
     ProtocolError,
@@ -50,7 +51,17 @@ from .protocol import (
 _LOGGER = logging.getLogger(__name__)
 
 INFO_TIMEOUT = 10
-REJECT_REASONS = {"busy", "emergency_stop", "expired", "fault", "invalid", "no_time"}
+# An event that arrives later than this happened while the connection was lost.
+DELAYED_AFTER = 30
+REJECT_REASONS = {
+    "busy",
+    "emergency_stop",
+    "expired",
+    "fault",
+    "invalid",
+    "no_time",
+    "unknown_feeding",
+}
 CONFIG_REJECT_REASONS = {"invalid", "invalid_schedule", "overlap", "stale_revision"}
 
 type VoederbakConfigEntry = ConfigEntry[Feeder]
@@ -83,6 +94,10 @@ class Feeder:
         self._events_started = False
         self._log_id: str | None = None
         self._last_seq = 0
+        # First movements during the last time without connection.
+        self.first_opened: int | None = None
+        self.first_closed: int | None = None
+        self.moved_while_away = False
         self._ack_wanted = False
         self._ack_running = False
         self._config_lock = asyncio.Lock()
@@ -131,6 +146,8 @@ class Feeder:
         if stored := await self._store.async_load():
             self._log_id = stored["log_id"]
             self._last_seq = stored["seq"]
+            self.first_opened = stored.get("first_opened")
+            self.first_closed = stored.get("first_closed")
         self._entry.async_on_unload(
             await mqtt.async_subscribe(
                 self._hass, topic(self.id, EVENT), self._on_event, qos=1
@@ -181,9 +198,31 @@ class Feeder:
             # unconfirmed events again.
             return
         self._last_seq = event.seq
+        self._follow_moves(event)
         for listener in list(self._event_listeners):
             listener(event)
         self._confirm_events()
+
+    @staticmethod
+    def is_delayed(event: Event) -> bool:
+        """Return whether the event happened while the connection was lost."""
+        return event.ts is not None and time.time() - event.ts > DELAYED_AFTER
+
+    @callback
+    def _follow_moves(self, event: Event) -> None:
+        """Remember when the flaps first moved without a connection."""
+        opened = event.type is EventType.OPEN_CONFIRMED
+        closed = event.type in (EventType.CLOSE_CONFIRMED, EventType.CLOSE_ASSUMED)
+        if not (opened or closed) or not self.is_delayed(event):
+            return
+        if not self.moved_while_away:
+            self.moved_while_away = True
+            self.first_opened = self.first_closed = None
+        if opened and self.first_opened is None:
+            self.first_opened = event.ts
+        if closed and self.first_closed is None:
+            self.first_closed = event.ts
+        self._notify()
 
     @callback
     def _follow_log(self, log_id: str) -> None:
@@ -210,7 +249,14 @@ class Feeder:
                 self._ack_wanted = False
                 assert self._log_id is not None
                 log_id, seq = self._log_id, self._last_seq
-                await self._store.async_save({"log_id": log_id, "seq": seq})
+                await self._store.async_save(
+                    {
+                        "log_id": log_id,
+                        "seq": seq,
+                        "first_opened": self.first_opened,
+                        "first_closed": self.first_closed,
+                    }
+                )
                 await mqtt.async_publish(
                     self._hass,
                     topic(self.id, EVENT_ACK),
@@ -235,7 +281,9 @@ class Feeder:
         for listener in list(self._listeners):
             listener()
 
-    async def async_command(self, action: Action, flap: int) -> None:
+    async def async_command(
+        self, action: Action, flap: int | None = None, feeding: int | None = None
+    ) -> None:
         """Send a command and wait until the feeder accepts it.
 
         The command is never repeated: the feeder may have received it.
@@ -247,7 +295,7 @@ class Feeder:
                 await mqtt.async_publish(
                     self._hass,
                     topic(self.id, COMMAND),
-                    build_command(command_id, time.time(), action, flap),
+                    build_command(command_id, time.time(), action, flap, feeding),
                     qos=1,
                     retain=False,
                 )
@@ -336,7 +384,10 @@ class Feeder:
 
     @callback
     def _on_availability(self, message: mqtt.ReceiveMessage) -> None:
-        self._online = message.payload == ONLINE
+        online = message.payload == ONLINE
+        if online and not self._online:
+            self.moved_while_away = False
+        self._online = online
         self._notify()
         self._confirm_events()
 

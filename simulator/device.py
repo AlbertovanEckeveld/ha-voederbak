@@ -32,6 +32,8 @@ COMMAND_MEMORY = 16
 MAX_COMMAND_AGE = 30
 MAX_PAYLOAD_BYTES = 2048
 MAX_UINT32 = 2**32 - 1
+# How long a connected feeder waits for Home Assistant to start a feeding.
+FEED_GRACE = 30
 MISSED_LOOKBACK = 24 * 60 * 60
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -130,6 +132,7 @@ class Device:
         self._publish_raw = publish
         self._now = now
         self._booted_at = now
+        self._ordered: dict[str, Any] | None = None
         self._synced = False
         self._boot_settled = False
         self._last_state = 0.0
@@ -562,8 +565,12 @@ class Device:
             elif reason := self._block_reason():
                 self._blocked = {"start": feeding.start, "reason": reason}
                 break
+            elif self._ordered and self._ordered["feeding"] == feeding.start:
+                self._start_feeding(feeding, "command", self._ordered["id"])
+            elif self.connected and self._now < feeding.start + FEED_GRACE:
+                break
             else:
-                self._start_feeding(feeding)
+                self._start_feeding(feeding, "schedule")
             self._checked_until = feeding.start
 
     def _block_reason(self) -> str | None:
@@ -582,7 +589,9 @@ class Device:
         self._last_feeding = {"ts": feeding.start, "result": "missed"}
         self._emit("feeding_missed", "schedule", reason=reason)
 
-    def _start_feeding(self, feeding: Feeding) -> None:
+    def _start_feeding(
+        self, feeding: Feeding, source: str, command_id: str | None = None
+    ) -> None:
         self._blocked = None
         self._handled_start = feeding.start
         self._feeding = {
@@ -598,7 +607,7 @@ class Device:
             elif flap.state == "open":
                 self._feeding_result(flap_id, True)
             else:
-                self._start_move(flap_id, "open", "schedule")
+                self._start_move(flap_id, "open", source, command_id)
 
     def _feeding_result(self, flap_id: int, opened: bool) -> None:
         if self._feeding:
@@ -739,6 +748,13 @@ class Device:
             return "emergency_stop"
         if all(self.flaps[flap_id].fault for flap_id in self._targets(command)):
             return "fault"
+        if action == "feed":
+            known = self._feedings(
+                self._now - self.config["feed_duration_min"] * 60,
+                self._now + MAX_COMMAND_AGE,
+            )
+            if command["feeding"] not in [feeding.start for feeding in known]:
+                return "unknown_feeding"
         return None
 
     def _execute(self, command: dict[str, Any]) -> None:
@@ -748,7 +764,11 @@ class Device:
             for flap_id in self._targets(command)
             if action in ("stop", "reset_fault") or not self.flaps[flap_id].fault
         ]
-        if action == "open":
+        if action == "feed":
+            # A feeding that has already started is not started again.
+            self._ordered = command
+            self._run_schedule()
+        elif action == "open":
             minutes = command.get("duration_min", self.config["feed_duration_min"])
             for flap_id in targets:
                 flap = self.flaps[flap_id]

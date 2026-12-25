@@ -7,9 +7,13 @@ from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import DOMAIN
 from .feeder import Feeder, VoederbakConfigEntry, event_store
+from .notifier import Notifier
 from .protocol import UnsupportedProtocolError
+from .scheduler import FeedingScheduler
 
 PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.COVER,
     Platform.EVENT,
     Platform.NUMBER,
@@ -38,6 +42,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoederbakConfigEntry) ->
         ) from err
     entry.runtime_data = feeder
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    notifier = Notifier(hass, entry, feeder)
+    await notifier.async_start()
+    FeedingScheduler(hass, entry, feeder, notifier.async_feeding_due).async_start()
     await feeder.async_start_events()
     return True
 

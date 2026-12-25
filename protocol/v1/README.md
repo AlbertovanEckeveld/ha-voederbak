@@ -5,7 +5,8 @@ De berichten staan als JSON Schema in [schemas/](schemas/), met voorbeelden in [
 
 ## Uitgangspunten
 
-- **De voederbak beslist.** Schema, maximale looptijd, noodstop en vergrendeling werken zonder HA. HA kan ze niet omzeilen.
+- **HA stuurt, de voederbak vangt op.** Zolang HA bereikbaar is, start HA elke voerbeurt. Lukt dat niet, dan voert de voederbak zelf volgens de laatst ontvangen instellingen.
+- **De voederbak bewaakt.** Maximale looptijd, noodstop, vergrendeling en het sluiten na de voerduur werken altijd zonder HA. HA kan ze niet omzeilen.
 - **Gemeten is iets anders dan aangenomen.** Alleen een eindsensor levert `confirmed` op. Zonder dicht-sensor is een gesloten klep `assumed`.
 - **Eén HA per voederbak.** Meerdere HA-installaties die dezelfde bak aansturen worden niet ondersteund.
 
@@ -97,6 +98,7 @@ Motorlooptijden zijn in v1 niet instelbaar via HA, omdat een verkeerde waarde de
 
 | `action` | `flap` | Werking |
 |---|---|---|
+| `feed` | `null` | het voermoment `feeding` (Unix-seconden) uit het schema starten |
 | `open` | 1, 2 of `null` (alle) | openen; sluit vanzelf na `duration_min`, of anders na de ingestelde voerduur |
 | `close` | 1, 2 of `null` | sluiten; blijft dicht tot het volgende voermoment |
 | `stop` | 1, 2 of `null` | motor direct uit |
@@ -110,6 +112,14 @@ Gedrag:
 - Bij omkeren van de draairichting staat de motor eerst minstens 0,5 seconde stil.
 - Na `stop` blijft de klep staan tot de voerduur om is, een nieuwe opdracht of het volgende voermoment.
 - Na `reset_fault` **beweegt de klep direct** naar de positie die hij op dat moment hoort te hebben.
+
+Voerbeurten starten:
+
+- HA stuurt `feed` op het tijdstip `next_feeding` uit `state`, met dat tijdstip als `feeding`. Komt de opdracht iets te vroeg, dan wacht de voederbak tot het voermoment.
+- Is de voederbak verbonden, maar is er 30 seconden na het voermoment nog geen `feed`, dan begint hij zelf. Zonder verbinding met de broker begint hij meteen op tijd.
+- Het event `opening` heeft `source: command` als HA de voerbeurt startte en `source: schedule` als de voederbak dat zelf deed.
+- Is de voerbeurt al begonnen, dan antwoordt de voederbak `accepted` en verandert er niets.
+- De eindtijd hangt af van het voermoment, niet van wanneer de opdracht aankwam.
 
 Verloop:
 
@@ -130,6 +140,7 @@ De voederbak controleert in deze volgorde:
 | Verlopen, of meer dan 30 seconden vooruit | `expired` |
 | Noodstop actief of vergrendeld | `emergency_stop` |
 | Klep heeft een storing | `fault` |
+| `feeding` is geen lopend of eerstvolgend voermoment (binnen 30 seconden) | `unknown_feeding` |
 | Motor draait bij een `reboot` | `busy` |
 
 `stop` wordt altijd uitgevoerd als het bericht geldig is, ook zonder klok of na de verlooptijd. `reset_fault` mag bij een storing en bij een vergrendelde noodstop, maar niet zolang de noodstop is ingedrukt. `reboot` mag bij een storing en bij de noodstop.

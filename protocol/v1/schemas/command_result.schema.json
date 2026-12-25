@@ -21,7 +21,8 @@
         "expired",
         "emergency_stop",
         "fault",
-        "busy"
+        "busy",
+        "unknown_feeding"
       ]
     }
   },

@@ -48,9 +48,12 @@ class UnsupportedProtocolError(ProtocolError):
 class Action(StrEnum):
     """What a command does."""
 
+    FEED = "feed"
     OPEN = "open"
     CLOSE = "close"
     STOP = "stop"
+    RESET_FAULT = "reset_fault"
+    REBOOT = "reboot"
 
 
 class FlapState(StrEnum):
@@ -139,6 +142,8 @@ class State:
     next_feeding: int | None
     last_feeding: int | None
     last_result: FeedingResult | None
+    emergency_stop: bool
+    time_synced: bool
     log_id: str
     oldest_seq: int
 
@@ -246,6 +251,9 @@ def parse_state(payload: str | bytes) -> State:
         next_feeding=_optional_int(data, "next_feeding"),
         last_feeding=None if last is None else _get(last, "ts", int),
         last_result=FeedingResult(result) if result in set(FeedingResult) else None,
+        # Until it is reset, a released emergency stop also blocks the flaps.
+        emergency_stop=_get(data, "emergency_stop", str) != "released",
+        time_synced=_get(data, "time_synced", bool),
         log_id=_get(data, "log_id", str),
         oldest_seq=_get(data, "oldest_seq", int),
     )
@@ -331,13 +339,20 @@ def build_config(settings: Settings) -> str:
     return json.dumps(asdict(settings))
 
 
-def build_command(command_id: str, now: float, action: Action, flap: int) -> str:
-    """Return the payload of a command."""
-    return json.dumps(
-        {
-            "id": command_id,
-            "expires": int(now) + COMMAND_LIFETIME,
-            "action": action,
-            "flap": flap,
-        }
-    )
+def build_command(
+    command_id: str,
+    now: float,
+    action: Action,
+    flap: int | None = None,
+    feeding: int | None = None,
+) -> str:
+    """Return the payload of a command; without a flap it is for all flaps."""
+    command = {
+        "id": command_id,
+        "expires": int(now) + COMMAND_LIFETIME,
+        "action": action,
+        "flap": flap,
+    }
+    if feeding is not None:
+        command["feeding"] = feeding
+    return json.dumps(command)
